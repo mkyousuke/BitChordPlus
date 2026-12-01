@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.cache/
+backup/
+build-exe/
+build-macos/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db

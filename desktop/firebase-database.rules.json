@@ -1,0 +1,78 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "backups": {
+      "$backupId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+    "rooms": {
+      "$roomCode": {
+        ".read": "auth != null && $roomCode.length >= 4 && $roomCode.length <= 32",
+        ".write": "auth != null && $roomCode.length >= 4 && $roomCode.length <= 32",
+        "pcList": {
+          "$pcId": {
+            "name": { ".validate": "newData.isString() && newData.val().length <= 120" },
+            "id": { ".validate": "newData.isString() && newData.val().length <= 80" },
+            "platform": { ".validate": "newData.isString() && newData.val().length <= 32" },
+            "online": { ".validate": "newData.isBoolean()" },
+            "lastPing": { ".validate": "newData.isNumber()" }
+          }
+        },
+        "pcs": {
+          "$pcId": {
+            "state": {
+              ".validate": "newData.hasChildren(['videoId', 'title']) && newData.child('videoId').isString() && newData.child('videoId').val().length <= 64"
+            },
+            "command": {
+              ".validate": "newData.hasChildren(['action', 'timestamp']) && newData.child('action').isString() && newData.child('action').val().length <= 32 && newData.child('timestamp').isNumber()"
+            }
+          }
+        },
+        "phone": {
+          "info": {
+            "name": { ".validate": "newData.isString() && newData.val().length <= 120" },
+            "online": { ".validate": "newData.isBoolean()" },
+            "bidirectional": { ".validate": "newData.isBoolean()" },
+            "lastPing": { ".validate": "newData.isNumber()" }
+          },
+          "state": {
+            ".validate": "newData.isObject() && newData.child('lastUpdated').isNumber()"
+          }
+        },
+        "phoneCommand": {
+          ".validate": "newData.hasChildren(['action', 'timestamp']) && newData.child('action').isString() && newData.child('action').val().length <= 32 && newData.child('timestamp').isNumber()"
+        },
+        "pc": {
+          "info": {
+            ".validate": "newData.isObject()"
+          },
+          "state": {
+            ".validate": "newData.isObject()"
+          }
+        },
+        "command": {
+          ".validate": "newData.hasChildren(['action', 'timestamp']) && newData.child('action').isString()"
+        },
+        "replay": {
+          "devices": {
+            "$deviceId": {
+              "meta": {
+                "deviceId": { ".validate": "newData.isString() && newData.val().length <= 80" },
+                "name": { ".validate": "newData.isString() && newData.val().length <= 120" },
+                "updatedAt": { ".validate": "newData.isNumber()" }
+              },
+              "months": {
+                "$ym": {
+                  ".validate": "$ym.matches(/^\\d{4}-\\d{2}$/) && newData.isObject()"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

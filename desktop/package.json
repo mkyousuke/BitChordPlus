@@ -1,0 +1,31 @@
+{
+  "name": "ytm-bitchord",
+  "version": "4.0.15",
+  "description": "YouTube Music — BitChord Pro Desktop Client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "server": "node server/index.js",
+    "build:exe": "node scripts/build-exe.mjs",
+    "build:macos": "node scripts/build-macos.mjs",
+    "verify:macos": "node scripts/verify-macos.mjs"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "hls.js": "^1.7.4",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.4.1",
+    "esbuild": "^0.25.4",
+    "postject": "^1.0.0-alpha.6",
+    "prettier": "^3.5.3",
+    "rcedit": "^4.0.1",
+    "vite": "^6.3.5"
+  }
+}
