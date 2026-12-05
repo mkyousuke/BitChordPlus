@@ -33,8 +33,8 @@
 
 ## Repository Layout (GPL-3.0 Monorepo)
 
-- **`app/` · `shared/` · `sharedUi/` · `wearos/` · `tv/`** : Android application (BitChord fork, **v1.24**).
-- **[`desktop/`](desktop/)** : Standalone Desktop application for **Windows (`.exe`) & macOS Apple Silicon (`.app`/`.zip`)** (**v4.2.1**, React + Vite + Node.js server + WebView2 / WKWebView).
+- **`app/` · `shared/` · `sharedUi/` · `wearos/` · `tv/`** : Android application (BitChord fork, **v1.24.1**).
+- **[`desktop/`](desktop/)** : Standalone Desktop application for **Windows (`.exe`) & macOS Apple Silicon (`.app`/`.zip`)** (**v4.2.2**, React + Vite + Node.js server + WebView2 / WKWebView).
 - **[`firebase-database.rules.json`](firebase-database.rules.json)** : Official Firebase Realtime Database security rules template to import into your Firebase project.
 
 ---
@@ -143,8 +143,8 @@ Follow these 5 simple steps:
 
 <a href="https://github.com/mkyousuke/BitChordPlus/releases" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/android/cozy.svg" alt="Download BitChord+ Releases" height="55"/></a>
 
-- **Android (APK)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`v1.24`)
-- **Windows (Standalone `.exe`) & macOS Apple Silicon (`.zip`)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`desktop-v4.2.1`)
+- **Android (APK)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`v1.24.1`)
+- **Windows (Standalone `.exe`) & macOS Apple Silicon (`.zip`)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`desktop-v4.2.2`)
 
 </div>
 

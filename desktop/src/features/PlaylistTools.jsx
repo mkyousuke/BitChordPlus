@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownUp, Check, ChevronDown, CopyCheck, Download, FileUp, LoaderCircle, Sparkles, Upload, X } from "lucide-react";
 import { useApp } from "../core/app-context.js";
+import { notifyLibraryCatalogMutated } from "./FirebaseLibrarySync.js";
 
 export function sortAndFilterPlaylistTracks(tracks, sortBy, dedupe) {
   if (!Array.isArray(tracks)) return [];
@@ -214,6 +215,7 @@ export function ImportPlaylistModal() {
           }),
         });
         if (json?.playlistId) {
+          notifyLibraryCatalogMutated();
           showToast(`Playlist « ${title} » créée sur YouTube Music (${matched.length} titres)`);
           refreshLibrary?.().catch(() => {});
           setImportOpen(false);

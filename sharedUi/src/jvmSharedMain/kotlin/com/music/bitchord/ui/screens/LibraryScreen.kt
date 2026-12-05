@@ -466,9 +466,7 @@ private fun PlaylistShelf(
     librarySort: LibrarySort = LibrarySort.DEFAULT,
     libraryRecents: Map<String, Long> = emptyMap(),
 ) {
-    val playlistsById = remember(shelf.items) {
-        shelf.items.mapNotNull { item -> item.browseId?.let { it to item } }.toMap()
-    }
+    val playlistsById = remember(shelf.items) { buildPlaylistLookupMap(shelf.items) }
     val foldersById = remember(folders) {
         folders.associateBy { it.id }
     }
@@ -652,8 +650,7 @@ fun LibraryGridPage(
     val playlistFolders by AppUi.host.playlistFolders.collectAsStateWithLifecycle()
     val isPlaylistsGrid = applyLibrarySort && shelf.title == PLAYLISTS
     val playlistsById = remember(shelf.items) {
-        if (!isPlaylistsGrid) emptyMap()
-        else shelf.items.mapNotNull { item -> item.browseId?.let { it to item } }.toMap()
+        if (!isPlaylistsGrid) emptyMap() else buildPlaylistLookupMap(shelf.items)
     }
     val foldersById = remember(playlistFolders, isPlaylistsGrid) {
         if (isPlaylistsGrid) playlistFolders.associateBy { it.id } else emptyMap()
@@ -770,8 +767,8 @@ fun PlaylistFolderGridPage(
     val libraryGridColumns by AppUi.host.libraryGridColumns.collectAsStateWithLifecycle()
     val libraryRecents by AppUi.host.libraryRecents.collectAsStateWithLifecycle()
     val folderShelf = remember(folder.playlistIds, allPlaylists, pinnedPlaylists, librarySort, libraryRecents) {
-        val byId = allPlaylists.mapNotNull { item -> item.browseId?.let { it to item } }.toMap()
-        val members = folder.playlistIds.mapNotNull { byId[it] }
+        val byId = buildPlaylistLookupMap(allPlaylists)
+        val members = folder.playlistIds.mapNotNull { byId[it] ?: byId[it.removePrefix("VL")] }
         HomeShelf(title = folder.name, items = members)
             .pinnedFirst(pinnedPlaylists)
             .sortedForLibrary(librarySort, libraryRecents)
@@ -975,6 +972,21 @@ private fun List<PlaylistFolder>.sortedForLibrary(
     LibrarySort.TITLE_DESC -> sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
 }
 
+internal fun buildPlaylistLookupMap(items: List<ShelfItem>): Map<String, ShelfItem> {
+    if (items.isEmpty()) return emptyMap()
+    val map = LinkedHashMap<String, ShelfItem>(items.size * 2)
+    for (item in items) {
+        val raw = item.browseId?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        map.putIfAbsent(raw, item)
+        val bare = raw.removePrefix("VL")
+        map.putIfAbsent(bare, item)
+        if (!raw.startsWith("VL") && !raw.startsWith("folder:") && !raw.startsWith("local:")) {
+            map.putIfAbsent("VL$bare", item)
+        }
+    }
+    return map
+}
+
 /**
  * Builds the combined Playlists shelf with unfiled playlists FIRST and user
  * playlist folders AFTER by default, then applies custom order, pinning, and
@@ -983,16 +995,27 @@ private fun List<PlaylistFolder>.sortedForLibrary(
 fun buildCombinedPlaylistsShelf(
     shelf: HomeShelf,
     folders: List<PlaylistFolder>,
-    playlistsById: Map<String, ShelfItem> = shelf.items.mapNotNull { item -> item.browseId?.let { it to item } }.toMap(),
+    playlistsById: Map<String, ShelfItem> = buildPlaylistLookupMap(shelf.items),
     customOrder: List<String>? = null,
     librarySort: LibrarySort = LibrarySort.DEFAULT,
     libraryRecents: Map<String, Long> = emptyMap(),
     pinnedPlaylists: List<String> = emptyList(),
 ): HomeShelf {
-    val filedIds = folders.flatMapTo(HashSet()) { it.playlistIds }
+    val filedIds = HashSet<String>(folders.size * 4).apply {
+        for (folder in folders) {
+            for (raw in folder.playlistIds) {
+                val id = raw.trim()
+                if (id.isEmpty()) continue
+                add(id)
+                val bare = id.removePrefix("VL")
+                add(bare)
+                add("VL$bare")
+            }
+        }
+    }
     val unfiled = if (filedIds.isEmpty()) shelf.items else shelf.items.filter { it.browseId !in filedIds }
     val folderItems = folders.map { folder ->
-        val members = folder.playlistIds.mapNotNull { playlistsById[it] }
+        val members = folder.playlistIds.mapNotNull { playlistsById[it] ?: playlistsById[it.removePrefix("VL")] }
         val count = members.size
         val subtitle = when (count) {
             0 -> "Dossier vide"

@@ -50,6 +50,10 @@ import { PlayerTrackMenu } from "../features/PlayerTrackMenu.jsx";
 import { openPlayerTrackMenu, syncPlayerMediaTrack } from "./player-media-store.js";
 import { isLibraryPinned, toggleLibraryPin } from "../features/LibraryPins.js";
 import {
+  notifyLibraryCatalogMutated,
+  REMOTE_CATALOG_EVENT,
+} from "../features/FirebaseLibrarySync.js";
+import {
   MusicVideoStage,
   SpotifyCanvasVideo,
   useSpotifyCanvas,
@@ -2694,6 +2698,7 @@ const Ya = {
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ videoId: d.id, liked: V }),
                 }),
+                  notifyLibraryCatalogMutated(),
                   Oe.current === T &&
                     (Kt.current.set(d.id, {
                       liked: V,
@@ -2811,6 +2816,7 @@ const Ya = {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ kind: T, id: v, saved: Z }),
               }),
+                notifyLibraryCatalogMutated(),
                 Ue(
                   Z
                     ? `${me} ajouté${Le} à votre bibliothèque YouTube Music`
@@ -2946,6 +2952,7 @@ const Ya = {
             if (Oe.current !== J) return Ya;
             const Ne = Z != null && Z.signedIn ? Z : Ya;
             if ((il(Ne), Ne.signedIn && W)) {
+              lastLibFetchAtRef.current = Date.now();
               const me = gt(Array.isArray(W.history) ? W.history : []);
               ((Il.current = !1), Et(me), Ht(W.historyContinuation ?? null));
               const Le = Js([], W.playlists || [], "playlists"),
@@ -2977,10 +2984,63 @@ const Ya = {
         },
         [Wl, ct, xt, Ma, gt, j.ytmCookie, j.ytmPageId, j.ytmAuthUser],
       ),
+      lastLibFetchAtRef = h.useRef(0),
+      refreshLibrarySilent = h.useCallback(async () => {
+        const T = Qe.current.ytmCookie.trim(),
+          v = Qe.current.ytmPageId.trim(),
+          $ = Qe.current.ytmAuthUser.trim();
+        if (!T) return;
+        const J = Oe.current;
+        try {
+          const V = { "x-ytm-cookie": T };
+          (v && (V["x-ytm-page-id"] = v), $ && (V["x-ytm-authuser"] = $));
+          const W = await fetch("/api/account/library", { headers: V }).then((me) => me.json());
+          if (Oe.current !== J || !W) return;
+          lastLibFetchAtRef.current = Date.now();
+          const me = gt(Array.isArray(W.history) ? W.history : []);
+          ((Il.current = !1), Et(me), Ht(W.historyContinuation ?? null));
+          const Le = Js([], W.playlists || [], "playlists"),
+            Re = Js([], W.albums || [], "albums"),
+            Ar = Js([], W.artists || [], "artists");
+          (Bt({ playlists: Le, albums: Re, artists: Ar, history: me }),
+            Wl(W.liked, !0, J, V));
+        } catch {}
+      }, [Wl, gt]),
       Yc = h.useCallback(async () => {
         Qe.current.ytmCookie.trim() &&
-          ((Oe.current += 1), await Promise.all([Nl(), Gt().catch(() => [])]));
+          ((Oe.current += 1), (lastLibFetchAtRef.current = Date.now()), await Promise.all([Nl(), Gt().catch(() => [])]));
       }, [Gt, Nl]),
+      libSyncEffect = (h.useEffect(() => {
+        let timer = 0;
+        let lastRemoteRefreshAt = 0;
+        const triggerRemoteRefresh = () => {
+          if (!Qe.current.ytmCookie.trim()) return;
+          const now = Date.now();
+          const wait = Math.max(1200, 4000 - (now - lastRemoteRefreshAt));
+          if (timer) window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            timer = 0;
+            lastRemoteRefreshAt = Date.now();
+            refreshLibrarySilent();
+          }, wait);
+        };
+        const onWake = () => {
+          if (document.visibilityState === "hidden") return;
+          if (!Qe.current.ytmCookie.trim()) return;
+          if (Date.now() - lastLibFetchAtRef.current >= 120_000) {
+            refreshLibrarySilent();
+          }
+        };
+        window.addEventListener(REMOTE_CATALOG_EVENT, triggerRemoteRefresh);
+        window.addEventListener("focus", onWake);
+        document.addEventListener("visibilitychange", onWake);
+        return () => {
+          if (timer) window.clearTimeout(timer);
+          window.removeEventListener(REMOTE_CATALOG_EVENT, triggerRemoteRefresh);
+          window.removeEventListener("focus", onWake);
+          document.removeEventListener("visibilitychange", onWake);
+        };
+      }, [refreshLibrarySilent]), null),
       wn = h.useRef(!1);
     (h.useEffect(() => {
       wn.current ||
@@ -4863,6 +4923,7 @@ const Ps = "4.2.1",
                           setVideoId: se.setVideoId || "",
                         }),
                       });
+                      notifyLibraryCatalogMutated();
                       window.dispatchEvent(
                         new CustomEvent("ytm:playlist-track-removed", {
                           detail: {
@@ -9194,6 +9255,7 @@ const ty = ({
               videoIds: c.map((tr) => tr.id),
             }),
           });
+          notifyLibraryCatalogMutated();
           proToast(`Ajouté à « ${pl.title} » (YouTube Music)`);
           proRefreshLib?.().catch(() => {});
           f(null);
@@ -9219,6 +9281,7 @@ const ty = ({
                 videoIds: c.map((tr) => tr.id),
               }),
             });
+            notifyLibraryCatalogMutated();
             proToast(`Playlist « ${C.trim()} » créée sur YouTube Music`);
             proRefreshLib?.().catch(() => {});
             B("");
@@ -11511,6 +11574,7 @@ const ty = ({
                               method: "POST",
                               body: JSON.stringify({ playlistId: p }),
                             });
+                            notifyLibraryCatalogMutated();
                             O("Playlist supprimée de YouTube Music");
                             w();
                           } catch (err) {

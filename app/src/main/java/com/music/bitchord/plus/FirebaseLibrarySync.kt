@@ -13,9 +13,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -30,6 +34,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.longOrNull
@@ -40,6 +45,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -73,17 +79,21 @@ data class LibrarySyncStatus(
 )
 
 /**
- * Real-time bidirectional Firebase RTDB Library Sync matching Desktop
+ * Automatic real-time bidirectional Firebase RTDB Library Sync matching Desktop
  * `desktop/src/features/FirebaseLibrarySync.js`:
  * - Endpoint: `<firebaseUrl>/rooms/<roomCode>/library_sync.json`
- * - Syncs `recency` (library item timestamps), `folders` (LWW with deletion tombstones),
- *   and `recentPlays` (live track plays updating recency order for existing library items).
+ * - Always active when Firebase URL + Room Code are configured (no manual sync needed).
+ * - Uses 1 persistent SSE stream + diff-only startup push + debounced multi-path PATCHes
+ *   (1 HTTP write per flush) so Firebase Spark quotas stay minimal.
  */
 object FirebaseLibrarySync {
     private const val TAG = "FirebaseLibrarySync"
     private const val PREFS_NAME = "bitchord_library_sync"
     private const val KEY_RECENT_PLAYS = "recent_plays"
-    private const val MAX_RECENT_PLAYS = 40
+    private const val MAX_RECENT_PLAYS = 15
+    private const val FLUSH_DELAY_MS = 1200L
+    private const val SSE_TOKEN_REFRESH_MS = 50L * 60L * 1000L
+    private const val STARTUP_RECENCY_DIFF_LIMIT = 50
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -99,8 +109,12 @@ object FirebaseLibrarySync {
     private val _state = MutableStateFlow(LibrarySyncStatus())
     val state: StateFlow<LibrarySyncStatus> = _state.asStateFlow()
 
+    private val _remoteCatalogRefreshSignal = MutableSharedFlow<Long>(extraBufferCapacity = 4)
+    val remoteCatalogRefreshSignal: SharedFlow<Long> = _remoteCatalogRefreshSignal.asSharedFlow()
+
     private val pushMutex = Mutex()
     private val pendingRecency = ConcurrentHashMap<String, Long>()
+    private val lastPushedPlayAt = ConcurrentHashMap<String, Long>()
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -118,13 +132,28 @@ object FirebaseLibrarySync {
     private var pushJob: Job? = null
 
     @Volatile
+    private var networkJob: Job? = null
+
+    @Volatile
     private var activeSseCall: Call? = null
 
     @Volatile
     private var pendingFoldersDirty = false
 
     @Volatile
+    private var pendingPinsDirty = false
+
+    @Volatile
     private var pendingPlaysDirty = false
+
+    @Volatile
+    private var pendingCatalogMutatedAt = 0L
+
+    @Volatile
+    private var catalogPrimed = false
+
+    @Volatile
+    private var lastSeenCatalogTs = 0L
 
     private val recentPlaysLock = Any()
     private var localRecentPlays: List<RemoteRecentPlay> = emptyList()
@@ -138,18 +167,21 @@ object FirebaseLibrarySync {
             localRecentPlays = runCatching {
                 val raw = p.getString(KEY_RECENT_PLAYS, null) ?: return@runCatching emptyList()
                 json.decodeFromString(recentPlaysSerializer, raw)
-            }.getOrDefault(emptyList())
+            }.getOrDefault(emptyList()).take(MAX_RECENT_PLAYS)
         }
     }
 
     fun start() {
         if (started) return
         started = true
+        observeConnectivity()
         launchConnections()
     }
 
     fun stop() {
         started = false
+        networkJob?.cancel()
+        networkJob = null
         sseJob?.cancel()
         sseJob = null
         activeSseCall?.cancel()
@@ -158,7 +190,10 @@ object FirebaseLibrarySync {
     }
 
     fun reconnect() {
-        if (!started) return
+        if (!started) {
+            start()
+            return
+        }
         sseJob?.cancel()
         activeSseCall?.cancel()
         activeSseCall = null
@@ -166,45 +201,61 @@ object FirebaseLibrarySync {
         launchConnections()
     }
 
+    /** Re-opens the SSE stream when returning to foreground if it dropped silently. */
+    fun ensureConnectedAsync() {
+        if (!started) {
+            start()
+            return
+        }
+        if (sseJob?.isActive != true || activeSseCall == null) {
+            reconnect()
+        }
+    }
+
     fun syncNowAsync() {
         scope.launch {
-            pullOnce()
+            val remote = pullOnce()
+            queueLocalDiffs(remote)
             flushPendingPush()
+        }
+    }
+
+    private fun observeConnectivity() {
+        if (networkJob?.isActive == true) return
+        networkJob = scope.launch {
+            AppSettings.isNetworkConnected.drop(1).collect { online ->
+                if (!started) return@collect
+                if (online) {
+                    if (sseJob?.isActive != true || !_state.value.connected) {
+                        reconnect()
+                    }
+                    schedulePushFlush()
+                } else {
+                    activeSseCall?.cancel()
+                    _state.update { it.copy(connected = false) }
+                }
+            }
         }
     }
 
     private fun launchConnections() {
         sseJob?.cancel()
         sseJob = scope.launch {
-            pullOnce()
-            if (AppSettings.playlistFolders.value.isNotEmpty() || AppSettings.libraryRecents.value.isNotEmpty()) {
-                // Push local state once cleanly on startup so fresh devices converge
-                pendingFoldersDirty = AppSettings.playlistFolders.value.isNotEmpty()
-                AppSettings.libraryRecents.value.entries
-                    .sortedByDescending { it.value }
-                    .take(80)
-                    .forEach { (k, v) ->
-                        val norm = normalizeSyncId(k)
-                        if (norm.isNotEmpty() && v > 0L) {
-                            val safe = sanitizeFirebaseKey(norm)
-                            pendingRecency[safe] = maxOf(pendingRecency[safe] ?: 0L, v)
-                        }
-                    }
-                if (pendingFoldersDirty || pendingRecency.isNotEmpty()) {
-                    flushPendingPush()
-                }
-            }
+            val remote = pullOnce()
+            queueLocalDiffs(remote)
+            flushPendingPush()
             runSseLoop()
         }
     }
 
-    fun schedulePush(includeFolders: Boolean = false, includeRecency: Boolean = false) {
-        if (!AppSettings.ytmConnectEnabled.value) return
+    fun schedulePush(
+        includeFolders: Boolean = false,
+        includeRecency: Boolean = false,
+        includePins: Boolean = false,
+    ) {
         if (baseLibrarySyncUrl() == null) return
-
-        if (includeFolders) {
-            pendingFoldersDirty = true
-        }
+        if (includeFolders) pendingFoldersDirty = true
+        if (includePins) pendingPinsDirty = true
         if (includeRecency) {
             val latest = AppSettings.libraryRecents.value.entries
                 .sortedByDescending { it.value }
@@ -220,17 +271,30 @@ object FirebaseLibrarySync {
         schedulePushFlush()
     }
 
+    /** Broadcasts that YouTube Music library/likes/playlists changed on this device. */
+    fun notifyCatalogMutated() {
+        if (baseLibrarySyncUrl() == null) return
+        val now = System.currentTimeMillis()
+        pendingCatalogMutatedAt = maxOf(pendingCatalogMutatedAt, now)
+        schedulePushFlush()
+    }
+
     fun recordRecentPlay(
         song: Song,
         playedAt: Long = System.currentTimeMillis(),
         contextPlaylistId: String? = null,
     ) {
-        if (!AppSettings.ytmConnectEnabled.value) return
         if (song.videoId.isBlank()) return
         if (baseLibrarySyncUrl() == null) return
 
-        val deviceLabel = AppSettings.replaySyncDeviceId.value
-            .ifBlank { Build.MODEL ?: "android" }
+        val prevAt = lastPushedPlayAt[song.videoId] ?: 0L
+        if (playedAt - prevAt < 45_000L) return
+        lastPushedPlayAt[song.videoId] = playedAt
+        if (lastPushedPlayAt.size > 64) {
+            val oldestKey = lastPushedPlayAt.entries.minByOrNull { it.value }?.key
+            if (oldestKey != null) lastPushedPlayAt.remove(oldestKey)
+        }
+
         val cleanArtistId = normalizeSyncId(song.artistId.orEmpty())
         val cleanAlbumId = normalizeSyncId(song.albumId.orEmpty())
         val cleanPlaylistId = normalizeSyncId(contextPlaylistId.orEmpty())
@@ -243,7 +307,7 @@ object FirebaseLibrarySync {
             albumId = cleanAlbumId,
             playlistId = cleanPlaylistId,
             playedAt = playedAt,
-            deviceId = deviceLabel,
+            deviceId = localDeviceLabel(),
         )
 
         synchronized(recentPlaysLock) {
@@ -265,100 +329,181 @@ object FirebaseLibrarySync {
     private fun schedulePushFlush() {
         pushJob?.cancel()
         pushJob = scope.launch {
-            delay(400L)
+            delay(FLUSH_DELAY_MS)
             flushPendingPush()
         }
     }
 
+    private fun queueLocalDiffs(remote: JsonObject?) {
+        val rFolders = remote?.get("folders") as? JsonObject
+        val rRecency = remote?.get("recency") as? JsonObject
+        val rPinned = remote?.get("pinned") as? JsonObject
+
+        val localFolders = AppSettings.playlistFolders.value
+        val tombstones = AppSettings.exportFolderTombstones()
+        for (f in localFolders) {
+            val safeId = sanitizeFirebaseKey(f.id)
+            val rf = rFolders?.get(safeId) as? JsonObject
+            val rUpdated = (rf?.get("updatedAt") as? JsonPrimitive)?.longOrNull ?: 0L
+            val rDeleted = (rf?.get("deleted") as? JsonPrimitive)?.booleanOrNull == true
+            val lIds = f.playlistIds.map { it.removePrefix("VL") }.filter { it.isNotBlank() }.distinct()
+            val rIds = (rf?.get("playlistIds") as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.content?.removePrefix("VL") }
+                ?.distinct()
+                .orEmpty()
+            if (rf == null || (!rDeleted && f.updatedAt > rUpdated) || (!rDeleted && f.updatedAt >= rUpdated && lIds != rIds)) {
+                pendingFoldersDirty = true
+                break
+            }
+        }
+        if (!pendingFoldersDirty && rFolders != null) {
+            for ((fid, delTs) in tombstones) {
+                val rf = rFolders[sanitizeFirebaseKey(fid)] as? JsonObject ?: continue
+                val rUpdated = (rf["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L
+                val rDeleted = (rf["deleted"] as? JsonPrimitive)?.booleanOrNull == true
+                if (!rDeleted && delTs > rUpdated) {
+                    pendingFoldersDirty = true
+                    break
+                }
+            }
+        }
+
+        val (pinKeys, pinUpdatedAt) = AppSettings.exportPinnedKeysForFirebase()
+        val rPinUpdated = (rPinned?.get("updatedAt") as? JsonPrimitive)?.longOrNull ?: 0L
+        if (pinUpdatedAt > rPinUpdated && pinKeys.isNotEmpty()) {
+            pendingPinsDirty = true
+        }
+
+        val topRecency = AppSettings.libraryRecents.value.entries
+            .mapNotNull { (k, v) ->
+                val norm = normalizeSyncId(k)
+                if (norm.isNotEmpty() && v > 0L) sanitizeFirebaseKey(norm) to v else null
+            }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, list) -> list.max() }
+            .entries
+            .sortedByDescending { it.value }
+            .take(STARTUP_RECENCY_DIFF_LIMIT)
+        for ((sk, lTs) in topRecency) {
+            val rTs = (rRecency?.get(sk) as? JsonPrimitive)?.longOrNull ?: 0L
+            if (lTs > rTs + 1000L) {
+                pendingRecency[sk] = maxOf(pendingRecency[sk] ?: 0L, lTs)
+            }
+        }
+    }
+
     private suspend fun flushPendingPush() = pushMutex.withLock {
+        if (!AppSettings.isNetworkConnected.value) return@withLock
         val baseUrl = baseLibrarySyncUrl() ?: return@withLock
 
         val recSnapshot = HashMap(pendingRecency)
-        pendingRecency.clear()
         val doFolders = pendingFoldersDirty
-        pendingFoldersDirty = false
+        val doPins = pendingPinsDirty
         val doPlays = pendingPlaysDirty
-        pendingPlaysDirty = false
+        val catalogAt = pendingCatalogMutatedAt
 
-        if (recSnapshot.isEmpty() && !doFolders && !doPlays) return@withLock
+        if (recSnapshot.isEmpty() && !doFolders && !doPins && !doPlays && catalogAt == 0L) return@withLock
+
+        pendingRecency.clear()
+        pendingFoldersDirty = false
+        pendingPinsDirty = false
+        pendingPlaysDirty = false
+        pendingCatalogMutatedAt = 0L
 
         val now = System.currentTimeMillis()
         val rootPatch = mutableMapOf<String, JsonElement>()
         rootPatch["updatedAt"] = JsonPrimitive(now)
 
-        if (recSnapshot.isNotEmpty()) {
-            val recBody = buildJsonObject {
-                for ((k, ts) in recSnapshot) {
-                    put(k, ts)
-                }
-            }.toString()
-            patchJson("$baseUrl/library_sync/recency.json", recBody)
+        // Single multi-path PATCH to `/library_sync.json` (1 Firebase write instead of multiple).
+        for ((k, ts) in recSnapshot) {
+            rootPatch["recency/$k"] = JsonPrimitive(ts)
         }
 
         if (doFolders) {
             val folders = AppSettings.playlistFolders.value
             val tombstones = AppSettings.exportFolderTombstones()
-            val foldersMap = buildJsonObject {
-                for (f in folders) {
+            for (f in folders) {
+                val payload = RemoteFolderPayload(
+                    id = f.id,
+                    name = f.name,
+                    color = f.color.ifBlank { "#ff0033" },
+                    playlistIds = f.playlistIds.map { it.removePrefix("VL") }.filter { it.isNotBlank() }.distinct(),
+                    updatedAt = if (f.updatedAt > 0L) f.updatedAt else now,
+                    deleted = false,
+                )
+                rootPatch["folders/${sanitizeFirebaseKey(f.id)}"] =
+                    json.encodeToJsonElement(RemoteFolderPayload.serializer(), payload)
+            }
+            for ((fid, delTs) in tombstones) {
+                val safeFid = sanitizeFirebaseKey(fid)
+                if (folders.none { sanitizeFirebaseKey(it.id) == safeFid } && delTs > 0L) {
                     val payload = RemoteFolderPayload(
-                        id = f.id,
-                        name = f.name,
-                        color = f.color.ifBlank { "#ff0033" },
-                        playlistIds = f.playlistIds,
-                        updatedAt = if (f.updatedAt > 0L) f.updatedAt else now,
-                        deleted = false,
+                        id = fid,
+                        name = "",
+                        color = "#ff0033",
+                        playlistIds = emptyList(),
+                        updatedAt = delTs,
+                        deleted = true,
                     )
-                    put(sanitizeFirebaseKey(f.id), json.encodeToJsonElement(RemoteFolderPayload.serializer(), payload))
-                }
-                for ((fid, delTs) in tombstones) {
-                    val safeFid = sanitizeFirebaseKey(fid)
-                    if (folders.none { sanitizeFirebaseKey(it.id) == safeFid } && delTs > 0L) {
-                        val payload = RemoteFolderPayload(
-                            id = fid,
-                            name = "",
-                            color = "#ff0033",
-                            playlistIds = emptyList(),
-                            updatedAt = delTs,
-                            deleted = true,
-                        )
-                        put(safeFid, json.encodeToJsonElement(RemoteFolderPayload.serializer(), payload))
-                    }
+                    rootPatch["folders/$safeFid"] =
+                        json.encodeToJsonElement(RemoteFolderPayload.serializer(), payload)
                 }
             }
-            patchJson("$baseUrl/library_sync/folders.json", foldersMap.toString())
+        }
+
+        if (doPins) {
+            val (keys, pinUpdatedAt) = AppSettings.exportPinnedKeysForFirebase()
+            rootPatch["pinned"] = buildJsonObject {
+                put("keys", JsonArray(keys.map { JsonPrimitive(it) }))
+                put("updatedAt", JsonPrimitive(if (pinUpdatedAt > 0L) pinUpdatedAt else now))
+            }
         }
 
         if (doPlays) {
-            val playsCopy = synchronized(recentPlaysLock) { localRecentPlays }
+            val playsCopy = synchronized(recentPlaysLock) { localRecentPlays.take(MAX_RECENT_PLAYS) }
             rootPatch["recentPlays"] = json.encodeToJsonElement(recentPlaysSerializer, playsCopy)
         }
 
-        val rootOk = patchJson("$baseUrl/library_sync.json", JsonObject(rootPatch).toString())
-        if (rootOk) {
+        if (catalogAt > 0L) {
+            lastSeenCatalogTs = maxOf(lastSeenCatalogTs, catalogAt)
+            rootPatch["catalogUpdatedAt"] = JsonPrimitive(catalogAt)
+            rootPatch["catalogBy"] = JsonPrimitive(localDeviceLabel())
+        }
+
+        val ok = patchJson("$baseUrl/library_sync.json", JsonObject(rootPatch).toString())
+        if (ok) {
             _state.update { it.copy(lastSyncAt = System.currentTimeMillis(), lastError = null) }
+        } else {
+            for ((k, v) in recSnapshot) pendingRecency[k] = maxOf(pendingRecency[k] ?: 0L, v)
+            if (doFolders) pendingFoldersDirty = true
+            if (doPins) pendingPinsDirty = true
+            if (doPlays) pendingPlaysDirty = true
+            if (catalogAt > 0L) pendingCatalogMutatedAt = maxOf(pendingCatalogMutatedAt, catalogAt)
         }
     }
 
-    private suspend fun pullOnce() {
-        val baseUrl = baseLibrarySyncUrl() ?: return
-        val raw = getJson("$baseUrl/library_sync.json") ?: return
-        val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return
+    private suspend fun pullOnce(): JsonObject? {
+        if (!AppSettings.isNetworkConnected.value) return null
+        val baseUrl = baseLibrarySyncUrl() ?: return null
+        val raw = getJson("$baseUrl/library_sync.json") ?: return null
+        val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
         mergeRootJson(root)
         _state.update { it.copy(lastSyncAt = System.currentTimeMillis(), lastError = null) }
+        return root
     }
 
     private suspend fun runSseLoop() {
         var backoffMs = 1500L
         while (scope.isActive && started) {
-            if (!AppSettings.ytmConnectEnabled.value) {
+            if (!AppSettings.isNetworkConnected.value) {
                 _state.update { it.copy(connected = false) }
-                delay(4000L)
+                delay(3000L)
                 continue
             }
             val baseUrl = baseLibrarySyncUrl()
             if (baseUrl == null) {
                 _state.update { it.copy(connected = false) }
-                delay(4000L)
+                delay(5000L)
                 continue
             }
 
@@ -371,6 +516,7 @@ object FirebaseLibrarySync {
                     .build()
                 val call = sseClient.newCall(request)
                 activeSseCall = call
+                val openedAt = System.currentTimeMillis()
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IllegalStateException("HTTP ${response.code}")
@@ -381,7 +527,10 @@ object FirebaseLibrarySync {
                     BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
                         var eventName = ""
                         val dataBuf = StringBuilder()
-                        while (scope.isActive && started && AppSettings.ytmConnectEnabled.value) {
+                        while (scope.isActive && started && AppSettings.isNetworkConnected.value) {
+                            if (System.currentTimeMillis() - openedAt > SSE_TOKEN_REFRESH_MS) {
+                                break
+                            }
                             val line = reader.readLine() ?: break
                             when {
                                 line.startsWith("event:") -> eventName = line.substringAfter("event:").trim()
@@ -391,8 +540,12 @@ object FirebaseLibrarySync {
                                 }
                                 line.isEmpty() -> {
                                     if (dataBuf.isNotEmpty()) {
-                                        handleSseEvent(eventName, dataBuf.toString())
+                                        val shouldReopen = handleSseEvent(eventName, dataBuf.toString())
                                         dataBuf.setLength(0)
+                                        if (shouldReopen) break
+                                    } else if (eventName == "auth_revoked" || eventName == "cancel") {
+                                        eventName = ""
+                                        break
                                     }
                                     eventName = ""
                                 }
@@ -409,22 +562,23 @@ object FirebaseLibrarySync {
 
             if (!scope.isActive || !started) break
             delay(backoffMs)
-            backoffMs = (backoffMs * 2L).coerceAtMost(15_000L)
+            backoffMs = (backoffMs * 2L).coerceAtMost(30_000L)
         }
     }
 
-    private fun handleSseEvent(eventName: String, rawData: String) {
-        if (eventName == "keep-alive" || eventName == "cancel" || eventName == "auth_revoked") return
-        val envelope = runCatching { json.parseToJsonElement(rawData) as? JsonObject }.getOrNull() ?: return
-        val path = (envelope["path"] as? JsonPrimitive)?.content ?: return
-        val data = envelope["data"] ?: return
-        if (data is JsonNull) return
+    /** Returns `true` when Firebase requested stream reset / token refresh (`auth_revoked` / `cancel`). */
+    private fun handleSseEvent(eventName: String, rawData: String): Boolean {
+        if (eventName == "auth_revoked" || eventName == "cancel") return true
+        if (eventName == "keep-alive") return false
+        val envelope = runCatching { json.parseToJsonElement(rawData) as? JsonObject }.getOrNull() ?: return false
+        val path = (envelope["path"] as? JsonPrimitive)?.content ?: return false
+        val data = envelope["data"] ?: return false
 
         when {
-            path == "/" && data is JsonObject -> mergeRootJson(data)
+            path == "/" && data is JsonObject -> mergeRootJson(expandSlashKeys(data))
             path == "/recency" && data is JsonObject -> mergeRecencyObject(data)
             path.startsWith("/recency/") -> {
-                val key = path.removePrefix("/recency/").trim('/')
+                val key = decodeSegment(path.removePrefix("/recency/").trim('/'))
                 val ts = (data as? JsonPrimitive)?.longOrNull
                 if (key.isNotEmpty() && ts != null && ts > 0L) {
                     if (AppSettings.mergeRemoteLibraryRecents(mapOf(key to ts))) {
@@ -435,30 +589,92 @@ object FirebaseLibrarySync {
             path == "/folders" && data is JsonObject -> mergeFoldersObject(data)
             path.startsWith("/folders/") -> {
                 val remainder = path.removePrefix("/folders/").trim('/')
-                val folderId = remainder.substringBefore('/')
-                if (folderId.isNotEmpty() && !remainder.contains('/') && data is JsonObject) {
-                    val decoded = runCatching {
-                        json.decodeFromJsonElement(RemoteFolderPayload.serializer(), data)
-                    }.getOrNull()
-                    if (decoded != null) {
-                        val effectiveId = decoded.id.ifBlank { folderId }
-                        if (AppSettings.mergeRemotePlaylistFolders(mapOf(effectiveId to decoded.copy(id = effectiveId)))) {
-                            _state.update { it.copy(lastSyncAt = System.currentTimeMillis()) }
+                val folderId = decodeSegment(remainder.substringBefore('/'))
+                if (folderId.isNotEmpty() && !remainder.contains('/')) {
+                    if (data is JsonNull) {
+                        val tomb = RemoteFolderPayload(id = folderId, updatedAt = System.currentTimeMillis(), deleted = true)
+                        AppSettings.mergeRemotePlaylistFolders(mapOf(folderId to tomb))
+                    } else if (data is JsonObject) {
+                        val decoded = runCatching {
+                            json.decodeFromJsonElement(RemoteFolderPayload.serializer(), data)
+                        }.getOrNull()
+                        if (decoded != null) {
+                            val effectiveId = decoded.id.ifBlank { folderId }
+                            if (AppSettings.mergeRemotePlaylistFolders(mapOf(effectiveId to decoded.copy(id = effectiveId)))) {
+                                _state.update { it.copy(lastSyncAt = System.currentTimeMillis()) }
+                            }
                         }
                     }
                 } else {
                     scope.launch { pullOnce() }
                 }
             }
+            path == "/pinned" && data is JsonObject -> mergePinnedObject(data)
+            path.startsWith("/pinned/") -> scope.launch { pullOnce() }
             path == "/recentPlays" && data is JsonArray -> mergeRecentPlaysArray(data)
+            path == "/catalogUpdatedAt" -> {
+                val ts = (data as? JsonPrimitive)?.longOrNull ?: 0L
+                handleRemoteCatalogSignal(ts, "")
+            }
         }
         _state.update { it.copy(lastSyncAt = System.currentTimeMillis(), lastError = null) }
+        return false
     }
 
-    private fun mergeRootJson(root: JsonObject) {
+    /** Multi-path PATCH SSE payloads can contain flat keys like `"folders/abc"` or `"recency/id"`. */
+    private fun expandSlashKeys(obj: JsonObject): JsonObject {
+        if (obj.keys.none { '/' in it }) return obj
+        val root = LinkedHashMap<String, MutableMap<String, JsonElement>>()
+        val topLevel = LinkedHashMap<String, JsonElement>()
+        for ((k, v) in obj) {
+            if ('/' !in k) {
+                topLevel[k] = v
+                continue
+            }
+            val group = k.substringBefore('/')
+            val child = k.substringAfter('/')
+            if (group.isNotEmpty() && child.isNotEmpty()) {
+                root.getOrPut(group) { LinkedHashMap() }[child] = v
+            }
+        }
+        for ((group, children) in root) {
+            val merged = LinkedHashMap<String, JsonElement>()
+            (topLevel[group] as? JsonObject)?.let { merged.putAll(it) }
+            merged.putAll(children)
+            topLevel[group] = JsonObject(merged)
+        }
+        return JsonObject(topLevel)
+    }
+
+    private fun mergeRootJson(rawRoot: JsonObject) {
+        val root = expandSlashKeys(rawRoot)
         (root["recency"] as? JsonObject)?.let { mergeRecencyObject(it) }
         (root["folders"] as? JsonObject)?.let { mergeFoldersObject(it) }
+        (root["pinned"] as? JsonObject)?.let { mergePinnedObject(it) }
         (root["recentPlays"] as? JsonArray)?.let { mergeRecentPlaysArray(it) }
+        val catTs = (root["catalogUpdatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val catBy = (root["catalogBy"] as? JsonPrimitive)?.content.orEmpty()
+        handleRemoteCatalogSignal(catTs, catBy)
+    }
+
+    private fun handleRemoteCatalogSignal(ts: Long, by: String) {
+        if (ts <= 0L) return
+        if (!catalogPrimed) {
+            catalogPrimed = true
+            lastSeenCatalogTs = maxOf(lastSeenCatalogTs, ts)
+            return
+        }
+        if (ts <= lastSeenCatalogTs) return
+        lastSeenCatalogTs = ts
+        if (by.isNotEmpty() && by == localDeviceLabel()) return
+        _remoteCatalogRefreshSignal.tryEmit(ts)
+    }
+
+    private fun mergePinnedObject(obj: JsonObject) {
+        val keysArr = obj["keys"] as? JsonArray ?: return
+        val keys = keysArr.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        val updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L
+        AppSettings.mergeRemotePinnedKeys(keys, updatedAt)
     }
 
     private fun mergeRecencyObject(obj: JsonObject) {
@@ -532,8 +748,12 @@ object FirebaseLibrarySync {
         }
     }
 
+    private fun localDeviceLabel(): String =
+        AppSettings.replaySyncDeviceId.value.ifBlank { Build.MODEL ?: "android" }
+
+    /** Always active whenever URL + Room Code are configured (independent of Connect remote toggle). */
     private fun baseLibrarySyncUrl(): String? {
-        if (!AppSettings.ytmConnectEnabled.value) return null
+        if (AppSettings.bitchordPlusDisabled.value) return null
         val url = AppSettings.ytmConnectFirebaseUrl.value.trim().trimEnd('/')
         val room = AppSettings.ytmConnectRoomCode.value.trim().uppercase()
         if (!url.startsWith("http") || room.isEmpty()) return null
@@ -557,6 +777,9 @@ object FirebaseLibrarySync {
 
     private fun sanitizeFirebaseKey(key: String): String =
         key.replace(Regex("[.\\$#\\[\\]/]"), "_")
+
+    private fun decodeSegment(segment: String): String =
+        runCatching { URLDecoder.decode(segment, "UTF-8") }.getOrDefault(segment)
 
     private suspend fun getJson(url: String): String? = runCatching {
         val authed = FirebaseAuthManager.appendAuth(url)

@@ -890,7 +890,7 @@ object AppSettings {
     val pinnedPlaylists = MutableStateFlow<List<String>>(emptyList())
 
     /** How many playlists [pinnedPlaylists] can hold at once. */
-    const val MAX_PINNED_PLAYLISTS = 5
+    const val MAX_PINNED_PLAYLISTS = 12
 
     // ── Scrobbling ──────────────────────────────────────────────────────
 
@@ -2347,6 +2347,22 @@ object AppSettings {
         ).apply()
     }
 
+    /** Normalizes any playlist ID (from Android or Desktop) to Android's canonical `VL...` browseId. */
+    fun canonicalAndroidPlaylistId(raw: String): String {
+        var clean = raw.trim()
+        if (clean.isEmpty()) return ""
+        clean = when {
+            clean.startsWith("local:playlist:") -> clean.removePrefix("local:playlist:")
+            clean.startsWith("playlist:") -> clean.removePrefix("playlist:")
+            else -> clean
+        }.trim()
+        if (clean.isEmpty()) return ""
+        return when {
+            clean.startsWith("VL") || clean.startsWith("folder:") || clean.startsWith("local:") -> clean
+            else -> "VL$clean"
+        }
+    }
+
     fun createPlaylistFolder(name: String, initialPlaylistIds: List<String> = emptyList()): String {
         val clean = name.trim()
         if (clean.isEmpty()) return ""
@@ -2355,7 +2371,7 @@ object AppSettings {
         val folder = PlaylistFolder(
             id = id,
             name = clean,
-            playlistIds = initialPlaylistIds.filter { it.isNotBlank() }.distinct(),
+            playlistIds = initialPlaylistIds.map(::canonicalAndroidPlaylistId).filter { it.isNotEmpty() }.distinct(),
             updatedAt = now,
         )
         synchronized(librarySyncLock) {
@@ -2393,17 +2409,20 @@ object AppSettings {
     }
 
     fun setPlaylistInFolder(folderId: String, playlistId: String, included: Boolean) {
-        if (playlistId.isBlank()) return
+        val canonicalId = canonicalAndroidPlaylistId(playlistId)
+        if (canonicalId.isEmpty()) return
+        val bareId = canonicalId.removePrefix("VL")
         val now = System.currentTimeMillis()
         synchronized(librarySyncLock) {
             savePlaylistFolders(
                 playlistFolders.value.map { folder ->
                     if (folder.id != folderId) folder
                     else {
+                        val cleaned = folder.playlistIds.map(::canonicalAndroidPlaylistId).filter { it.isNotEmpty() }
                         val nextIds = if (included) {
-                            (folder.playlistIds + playlistId).distinct()
+                            (cleaned + canonicalId).distinct()
                         } else {
-                            folder.playlistIds.filterNot { it == playlistId }
+                            cleaned.filterNot { it == canonicalId || it.removePrefix("VL") == bareId }
                         }
                         folder.copy(playlistIds = nextIds, updatedAt = now)
                     }
@@ -2414,20 +2433,23 @@ object AppSettings {
     }
 
     fun setFoldersForPlaylist(playlistId: String, folderIds: Set<String>) {
-        if (playlistId.isBlank()) return
+        val canonicalId = canonicalAndroidPlaylistId(playlistId)
+        if (canonicalId.isEmpty()) return
+        val bareId = canonicalId.removePrefix("VL")
         val now = System.currentTimeMillis()
         synchronized(librarySyncLock) {
             savePlaylistFolders(
                 playlistFolders.value.map { folder ->
                     val want = folder.id in folderIds
-                    val has = playlistId in folder.playlistIds
+                    val cleaned = folder.playlistIds.map(::canonicalAndroidPlaylistId).filter { it.isNotEmpty() }.distinct()
+                    val has = cleaned.any { it == canonicalId || it.removePrefix("VL") == bareId }
                     when {
                         want && !has -> folder.copy(
-                            playlistIds = (folder.playlistIds + playlistId).distinct(),
+                            playlistIds = (cleaned + canonicalId).distinct(),
                             updatedAt = now,
                         )
                         !want && has -> folder.copy(
-                            playlistIds = folder.playlistIds.filterNot { it == playlistId },
+                            playlistIds = cleaned.filterNot { it == canonicalId || it.removePrefix("VL") == bareId },
                             updatedAt = now,
                         )
                         else -> folder
@@ -2593,13 +2615,18 @@ object AppSettings {
                 if (localDeletedAt > 0L && localDeletedAt >= rUpdated) continue
                 val existing = byId[id]
                 val lUpdated = existing?.updatedAt ?: 0L
-                if (existing == null || rUpdated > lUpdated) {
-                    val cleanPlaylists = rf.playlistIds
-                        .map { it.trim().removePrefix("VL") }
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-                    val resolvedName = rf.name.trim().ifEmpty { existing?.name ?: "Dossier" }
-                    val resolvedColor = rf.color.ifBlank { existing?.color ?: "#ff0033" }
+                val cleanPlaylists = rf.playlistIds
+                    .map(::canonicalAndroidPlaylistId)
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                val resolvedName = rf.name.trim().ifEmpty { existing?.name ?: "Dossier" }
+                val resolvedColor = rf.color.ifBlank { existing?.color ?: "#ff0033" }
+                val differs = existing == null ||
+                    existing.name != resolvedName ||
+                    existing.color != resolvedColor ||
+                    existing.playlistIds != cleanPlaylists
+                if (existing == null || rUpdated > lUpdated || (rUpdated == lUpdated && differs)) {
+                    if (!differs && existing != null && rUpdated <= lUpdated) continue
                     byId[id] = PlaylistFolder(
                         id = id,
                         name = resolvedName,
@@ -2637,7 +2664,27 @@ object AppSettings {
 
     private fun readPlaylistFoldersPref(): List<PlaylistFolder> = runCatching {
         val raw = prefs.getString(KEY_PLAYLIST_FOLDERS, null) ?: return emptyList()
-        settingsJson.decodeFromString(playlistFolderListSerializer, raw)
+        val parsed = settingsJson.decodeFromString(playlistFolderListSerializer, raw)
+        var migrated = false
+        val normalized = parsed.map { folder ->
+            val fixedIds = folder.playlistIds
+                .map(::canonicalAndroidPlaylistId)
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (fixedIds != folder.playlistIds) {
+                migrated = true
+                folder.copy(playlistIds = fixedIds)
+            } else {
+                folder
+            }
+        }
+        if (migrated) {
+            prefs.edit().putString(
+                KEY_PLAYLIST_FOLDERS,
+                settingsJson.encodeToString(playlistFolderListSerializer, normalized),
+            ).apply()
+        }
+        normalized
     }.getOrDefault(emptyList())
 
     private fun readFolderTombstonesPref(): Map<String, Long> = runCatching {
@@ -2981,9 +3028,67 @@ object AppSettings {
             current.size >= MAX_PINNED_PLAYLISTS -> return false
             else -> current + browseId
         }
+        val now = System.currentTimeMillis()
         pinnedPlaylists.value = updated
-        prefs.edit().putString(KEY_PINNED_PLAYLISTS, updated.joinToString(",")).apply()
+        prefs.edit()
+            .putString(KEY_PINNED_PLAYLISTS, updated.joinToString(","))
+            .putLong(KEY_PINNED_PLAYLISTS_UPDATED_AT, now)
+            .apply()
+        com.music.bitchord.plus.FirebaseLibrarySync.schedulePush(includePins = true)
         return browseId in updated
+    }
+
+    /** Exports Android pins + preserved Desktop non-playlist pins for Firebase LWW sync. */
+    fun exportPinnedKeysForFirebase(): Pair<List<String>, Long> {
+        val androidPins = pinnedPlaylists.value.mapNotNull { raw ->
+            val clean = raw.trim()
+            when {
+                clean.isEmpty() -> null
+                clean.startsWith("folder:") -> clean
+                else -> "playlist:${clean.removePrefix("VL")}"
+            }
+        }
+        val preserved = prefs.getString(KEY_REMOTE_NON_PLAYLIST_PINS, "")
+            .orEmpty()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val updatedAt = prefs.getLong(KEY_PINNED_PLAYLISTS_UPDATED_AT, 0L)
+        return (androidPins + preserved).distinct() to updatedAt
+    }
+
+    fun mergeRemotePinnedKeys(keys: List<String>, updatedAt: Long): Boolean {
+        val localUpdated = prefs.getLong(KEY_PINNED_PLAYLISTS_UPDATED_AT, 0L)
+        if (updatedAt > 0L && localUpdated > 0L && updatedAt <= localUpdated) return false
+        if (updatedAt == 0L && localUpdated > 0L) return false
+
+        val androidPins = ArrayList<String>(keys.size)
+        val nonPlaylistPins = ArrayList<String>()
+        for (raw in keys) {
+            val s = raw.trim()
+            if (s.isEmpty()) continue
+            when {
+                s.startsWith("playlist:") -> {
+                    val cid = canonicalAndroidPlaylistId(s)
+                    if (cid.isNotEmpty() && cid !in androidPins) androidPins.add(cid)
+                }
+                s.startsWith("folder:") -> {
+                    if (s !in androidPins) androidPins.add(s)
+                }
+                s.startsWith("artist:") || s.startsWith("album:") -> nonPlaylistPins.add(s)
+            }
+        }
+        val cappedAndroid = androidPins.take(MAX_PINNED_PLAYLISTS)
+        val changed = cappedAndroid != pinnedPlaylists.value
+        pinnedPlaylists.value = cappedAndroid
+        prefs.edit()
+            .putString(KEY_PINNED_PLAYLISTS, cappedAndroid.joinToString(","))
+            .putString(KEY_REMOTE_NON_PLAYLIST_PINS, nonPlaylistPins.distinct().joinToString(","))
+            .apply {
+                if (updatedAt > 0L) putLong(KEY_PINNED_PLAYLISTS_UPDATED_AT, updatedAt)
+            }
+            .apply()
+        return changed
     }
 
     private fun readDetailSongSorts(): Map<String, SongSort> =
@@ -3274,6 +3379,8 @@ object AppSettings {
     private const val KEY_SMB_BASE_PATH = "smb_base_path"
     private const val KEY_SMB_USERNAME = "smb_username"
     private const val KEY_PINNED_PLAYLISTS = "pinned_playlists"
+    private const val KEY_PINNED_PLAYLISTS_UPDATED_AT = "pinned_playlists_updated_at"
+    private const val KEY_REMOTE_NON_PLAYLIST_PINS = "remote_non_playlist_pins"
 
     private const val KEY_LASTFM_ENABLED = "lastfm_enabled"
     private const val KEY_LASTFM_USERNAME = "lastfm_username"

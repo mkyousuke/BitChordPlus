@@ -210,7 +210,8 @@ fun ManagePlaylistFoldersSheet(
                     }
                 }
                 items(folders, key = { it.id }) { folder ->
-                    val included = playlistId in folder.playlistIds
+                    val bare = playlistId.removePrefix("VL")
+                    val included = playlistId in folder.playlistIds || bare in folder.playlistIds || "VL$bare" in folder.playlistIds
                     val count = folder.playlistIds.size
                     Row(
                         modifier = Modifier
@@ -311,7 +312,8 @@ fun AddPlaylistsToFolderSheet(
             ) {
                 items(items, key = { it.browseId!! }) { item ->
                     val id = item.browseId!!
-                    val included = id in folder.playlistIds
+                    val bare = id.removePrefix("VL")
+                    val included = id in folder.playlistIds || bare in folder.playlistIds || "VL$bare" in folder.playlistIds
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -15,6 +15,7 @@ if (-not $wvPkg) {
 $coreDll = Join-Path $wvPkg.FullName "lib\net462\Microsoft.Web.WebView2.Core.dll"
 $winFormsDll = Join-Path $wvPkg.FullName "lib\net462\Microsoft.Web.WebView2.WinForms.dll"
 $iconPath = Join-Path $scriptDir "app.ico"
+$manifestPath = Join-Path $scriptDir "app.manifest"
 $srcPath = Join-Path $scriptDir "YTMWebViewHost.cs"
 $outExe = Join-Path $scriptDir "YTM-WebViewHost.exe"
 
@@ -27,6 +28,7 @@ $args = @(
   "/optimize+",
   "/out:$outExe",
   "/win32icon:$iconPath",
+  "/win32manifest:$manifestPath",
   "/reference:System.dll",
   "/reference:System.Core.dll",
   "/reference:System.Drawing.dll",

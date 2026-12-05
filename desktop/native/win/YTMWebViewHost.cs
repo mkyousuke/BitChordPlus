@@ -144,6 +144,17 @@ namespace YTMWebViewHost
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr LoadLibrary(string lpFileName);
+
+        public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("shcore.dll")]
+        public static extern int SetProcessDpiAwareness(int awareness);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDPIAware();
     }
 
     internal sealed class HostOptions
@@ -220,6 +231,7 @@ namespace YTMWebViewHost
         public HostForm(HostOptions opts)
         {
             _opts = opts;
+            AutoScaleMode = AutoScaleMode.None;
             Text = opts.Title;
             BackColor = Color.FromArgb(10, 10, 14);
             ForeColor = Color.White;
@@ -615,6 +627,23 @@ namespace YTMWebViewHost
             return null;
         }
 
+        private static void EnableDpiAwareness()
+        {
+            try
+            {
+                if (NativeMethods.SetProcessDpiAwarenessContext(NativeMethods.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+                    return;
+            }
+            catch { }
+            try
+            {
+                NativeMethods.SetProcessDpiAwareness(2); // Process_Per_Monitor_DPI_Aware
+                return;
+            }
+            catch { }
+            try { NativeMethods.SetProcessDPIAware(); } catch { }
+        }
+
         private static int RunApp(string[] args)
         {
             var opts = HostOptions.Parse(args);
@@ -624,6 +653,8 @@ namespace YTMWebViewHost
                 bool found = TryFocusExisting(opts.ClassName);
                 return found ? 0 : 1;
             }
+
+            EnableDpiAwareness();
 
             if (!string.IsNullOrEmpty(opts.AppId))
             {

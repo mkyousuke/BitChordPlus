@@ -137,6 +137,7 @@ object FirebaseAuthManager {
                 .apply()
             publishState(sp)
         }
+        FirebaseLibrarySync.reconnect()
         return resolvedEmail
     }
 
@@ -150,6 +151,7 @@ object FirebaseAuthManager {
             .remove(KEY_EXPIRES_AT)
             .apply()
         publishState(sp)
+        FirebaseLibrarySync.reconnect()
     }
 
     suspend fun getValidIdToken(): String? {

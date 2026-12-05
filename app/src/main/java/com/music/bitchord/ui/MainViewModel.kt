@@ -998,6 +998,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (matchedYtId != null) {
                         YtMusicRepository.rate(matchedYtId, status).onSuccess {
                             libraryStale = true
+                            com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
                             LikeState.setUserOverride(matchedYtId, status, resolvedSong?.title, resolvedSong?.artist)
                             LikedSongsCache.recordUserMutation(
                                 app,
@@ -1018,6 +1019,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 YtMusicRepository.rate(videoId, status).fold(
                     onSuccess = {
                         libraryStale = true
+                        com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
                         val unliked = previous == LikeStatus.LIKE && status == LikeStatus.INDIFFERENT
                         if (unliked) forgetFromLibrary(videoId)
                         for (extraId in affectedIds) {
@@ -1229,6 +1231,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // The Library tab's Albums/Playlists shelf is now out of date.
                 libraryStale = true
                 invalidateDetailCache(browseId)
+                com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
             } else {
                 setSavedOnPage(browseId, current.saved)
             }
@@ -1253,6 +1256,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // The Library tab's Subscriptions shelf is now out of date.
                 libraryStale = true
                 invalidateDetailCache(browseId)
+                com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
             } else {
                 setSubscribedOnPage(browseId, current.subscribed)
             }
@@ -1473,6 +1477,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         onSuccess = { returned ->
                             libraryStale = true
                             invalidateDetailCache(playlist.browseId)
+                            com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
                             addedCount += chunk.size
                             chunk.forEach { song ->
                                 appendToOpenPlaylist(playlist.browseId, song, returned[song.videoId])
@@ -1840,6 +1845,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The account owns a playlist it has just created; no lookup needed.
         setPlaylistOwned("VL$playlistId", true)
         libraryStale = true
+        com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
         val created = UserPlaylist(
             playlistId = playlistId,
             title = title,
@@ -1886,6 +1892,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         setPlaylistOwned("VL$playlistId", true)
                         libraryStale = true
+                        com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
                         val created = UserPlaylist(
                             playlistId = playlistId,
                             title = name,
@@ -1935,6 +1942,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 onSuccess = {
                     libraryStale = true
                     invalidateDetailCache(browseId)
+                    com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
                     _detailStack.value = _detailStack.value.map { page ->
                         val songs = (page.songs as? UiState.Success)?.data
                         if (page.browseId != browseId || songs == null) {
@@ -1977,6 +1985,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             YtMusicRepository.addToPlaylist(playlistId, listOf(song.videoId)).fold(
                 onSuccess = { added ->
                     libraryStale = true
+                    com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
                     _detailStack.value = _detailStack.value.map { page ->
                         if (page.browseId != browseId) {
                             page
@@ -2046,6 +2055,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     setPlaylistTitle(playlist, name)
                     libraryStale = true
                     invalidateDetailCache(playlist.browseId)
+                    com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
                 },
                 onFailure = {},
             )
@@ -2120,6 +2130,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     navigator.onDetailStackShrunk(_detailStack.value.size)
                     libraryStale = true
                     invalidateDetailCache(playlist.browseId)
+                    com.music.bitchord.plus.FirebaseLibrarySync.notifyCatalogMutated()
                 },
                 onFailure = {},
             )
@@ -2213,6 +2224,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * showing it a moment out of date.
      */
     private var libraryStale = false
+    private var lastLibraryLoadedAt = 0L
 
     /** Call when the library tab becomes visible. */
     fun onLibraryShown() {
@@ -2235,6 +2247,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             loadLibrary()
             loadAccount()
             loadPlaylists()
+        }
+        viewModelScope.launch {
+            var remoteRefreshJob: kotlinx.coroutines.Job? = null
+            var lastRemoteRefreshAt = 0L
+            com.music.bitchord.plus.FirebaseLibrarySync.remoteCatalogRefreshSignal.collect {
+                if (!_signedIn.value) return@collect
+                remoteRefreshJob?.cancel()
+                val now = System.currentTimeMillis()
+                val waitMs = maxOf(1200L, 4000L - (now - lastRemoteRefreshAt))
+                remoteRefreshJob = viewModelScope.launch {
+                    kotlinx.coroutines.delay(waitMs)
+                    lastRemoteRefreshAt = System.currentTimeMillis()
+                    loadLibrary()
+                    loadPlaylists()
+                    reconcileLikesOnForeground(force = true)
+                }
+            }
         }
         viewModelScope.launch {
             // drop(1): the current value is just the count so far, not a play.
@@ -2808,7 +2837,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _allLikedSongs.value = mergedLiked
                     LikeState.seedLikedSongs(mergedLiked)
                     syncLikedMusic(identity, scope, page.likedSongs, page.likedContinuation)
-                    lastLikesReconcileAt = System.currentTimeMillis()
+                    val now = System.currentTimeMillis()
+                    lastLikesReconcileAt = now
+                    lastLibraryLoadedAt = now
                 }
                 if (page.isEmpty) UiState.Error(text(R.string.library_empty))
                 else UiState.Success(page.copy(likedContinuation = null))
@@ -2819,13 +2850,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Periodically reconciles likes with official YouTube Music (`VLLM`) when the
-     * app returns to foreground so likes/unlikes made on PC stay 100% synced.
+     * Periodically reconciles likes and library shelves with YouTube Music
+     * when returning to foreground or when notified of a remote catalog change,
+     * and wakes Firebase Library Sync SSE if it dropped while backgrounded.
      */
-    fun reconcileLikesOnForeground() {
+    fun reconcileLikesOnForeground(force: Boolean = false) {
+        com.music.bitchord.plus.FirebaseLibrarySync.ensureConnectedAsync()
         if (!_signedIn.value) return
         val now = System.currentTimeMillis()
-        if (!libraryStale && now - lastLikesReconcileAt < 60_000L) return
+        if (force || libraryStale || now - lastLibraryLoadedAt >= 120_000L) {
+            libraryStale = false
+            loadLibrary()
+            loadPlaylists()
+        }
+        if (!force && !libraryStale && now - lastLikesReconcileAt < 60_000L) return
         val identity = listenerKey()
         val scope = likedCacheScope()
         lastLikesReconcileAt = now
