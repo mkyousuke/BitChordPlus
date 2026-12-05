@@ -984,6 +984,45 @@ class PlaybackService : MediaLibraryService() {
     private var lastPublishedSubtitle: String? = null
     private var lyricsTickerJob: Job? = null
 
+    @Volatile
+    private var currentArtworkKey: String? = null
+    @Volatile
+    private var currentArtworkData: ByteArray? = null
+    private var artworkDataJob: Job? = null
+
+    private fun ensureArtworkBytesLoaded(uri: Uri?) {
+        val key = uri?.toString()?.takeIf { it.isNotBlank() }
+        if (key == null) {
+            currentArtworkKey = null
+            currentArtworkData = null
+            artworkDataJob?.cancel()
+            return
+        }
+        if (key == currentArtworkKey && currentArtworkData != null) return
+        currentArtworkKey = key
+        currentArtworkData = null
+        artworkDataJob?.cancel()
+        artworkDataJob = scope.launch(Dispatchers.IO) {
+            val bytes = CoilBitmapLoader.loadArtworkJpegBytes(applicationContext, uri) ?: return@launch
+            if (currentArtworkKey != key) return@launch
+            currentArtworkData = bytes
+            withContext(Dispatchers.Main) {
+                if (currentArtworkKey != key) return@withContext
+                val exoPlayer = player ?: return@withContext
+                val activeUri = exoPlayer.currentMediaItem?.mediaMetadata?.artworkUri?.toString()
+                if (activeUri == key) {
+                    exoPlayer.playlistMetadata = exoPlayer.mediaMetadata
+                        .buildUpon()
+                        .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                        .apply {
+                            lastPublishedSubtitle?.takeIf { it.isNotBlank() }?.let { setSubtitle(it) }
+                        }
+                        .build()
+                }
+            }
+        }
+    }
+
     /**
      * Everything the service books against the player it is currently on.
      *
@@ -1191,6 +1230,7 @@ class PlaybackService : MediaLibraryService() {
             autoplaySeed = null
             loadAutoplayForCurrentTrack()
             loadLyricsForCurrentTrack()
+            ensureArtworkBytesLoaded(mediaItem?.mediaMetadata?.artworkUri)
             if (exoPlayer.isPlaying) startLyricsTicker()
             refreshCustomLayouts()
         }
@@ -2053,6 +2093,7 @@ class PlaybackService : MediaLibraryService() {
             MediaLibraryCallback(),
         )
             .setId(SESSION_ID)
+            .setBitmapLoader(androidx.media3.session.CacheBitmapLoader(CoilBitmapLoader(applicationContext)))
             .setSessionActivity(sessionActivity())
             .setSessionExtras(transportSlotReservations())
             .build()
@@ -2110,7 +2151,13 @@ class PlaybackService : MediaLibraryService() {
         lockedTransport = { playing -> partySync?.onLockedTransport(playing) == true },
         cast = speakers,
         onShuffleRequest = ::toggleShuffleFromSession,
-    ) { lastPublishedSubtitle }
+        getSubtitle = { lastPublishedSubtitle },
+        getArtworkBytes = { uri ->
+            val key = uri?.toString()
+            if (!key.isNullOrBlank() && key == currentArtworkKey) currentArtworkData else null
+        },
+        onRequestArtworkBytes = ::ensureArtworkBytesLoaded,
+    )
 
     /**
      * The stream a Cast receiver can open for [item], or null when there is none
@@ -8958,18 +9005,14 @@ class PlaybackService : MediaLibraryService() {
 
         if (subtitleText != lastPublishedSubtitle) {
             lastPublishedSubtitle = subtitleText
-            // buildUpon() off the metadata that's already playing, not a fresh
-            // Builder() — a synced lyric line can advance every second or two,
-            // and re-stating setArtworkUri() on every tick made media3 treat
-            // the cover as newly changed that often, racing its own artwork
-            // decode/cache against the legacy MediaSession broadcast and
-            // crashing with "cannot use a recycled source in createBitmap".
-            // Carrying the existing artwork field forward keeps that field
-            // untouched while still firing onMediaMetadataChanged for the
-            // subtitle itself.
+            val artUriStr = exoPlayer.currentMediaItem?.mediaMetadata?.artworkUri?.toString()
+            val artBytes = if (!artUriStr.isNullOrBlank() && artUriStr == currentArtworkKey) currentArtworkData else null
             exoPlayer.playlistMetadata = exoPlayer.mediaMetadata
                 .buildUpon()
                 .setSubtitle(subtitleText)
+                .apply {
+                    if (artBytes != null) setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
                 .build()
         }
     }
@@ -9024,6 +9067,8 @@ class PlaybackService : MediaLibraryService() {
         /** Flips the app's own shuffle — the queue edit in [QueueShuffle]. */
         private val onShuffleRequest: () -> Unit,
         private val getSubtitle: () -> String?,
+        private val getArtworkBytes: (Uri?) -> ByteArray?,
+        private val onRequestArtworkBytes: (Uri?) -> Unit,
     ) : ForwardingPlayer(player), CastSink {
 
         // The listeners registered through this wrapper, kept so the receiver's
@@ -9076,11 +9121,15 @@ class PlaybackService : MediaLibraryService() {
             val st = connectState
             val pc = st.pcState
             val art = pc.artwork.takeIf { it.isNotBlank() }?.let(Uri::parse)
+            val artBytes = getArtworkBytes(art)
             return MediaMetadata.Builder()
                 .setTitle(pc.title.ifBlank { "BitChord+ Connect" })
                 .setArtist(pc.artist)
                 .setAlbumTitle(pc.album.takeIf { it.isNotBlank() })
                 .setArtworkUri(art)
+                .apply {
+                    if (artBytes != null) setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
                 .setSubtitle("BitChord+ Connect · ${st.pcName}")
                 .build()
         }
@@ -9404,6 +9453,7 @@ class PlaybackService : MediaLibraryService() {
             if (!active && prev == null) return
 
             val item = getCurrentMediaItem()
+            onRequestArtworkBytes(item?.mediaMetadata?.artworkUri)
             val meta = getMediaMetadata()
             val playWhenReady = getPlayWhenReady()
             val state = getPlaybackState()
@@ -9723,11 +9773,12 @@ class PlaybackService : MediaLibraryService() {
             if (connectActive) return connectMetadata()
             val base = wrappedPlayer.mediaMetadata
             val subtitle = getSubtitle()
-            return if (!subtitle.isNullOrBlank()) {
-                base.buildUpon().setSubtitle(subtitle).build()
-            } else {
-                base
-            }
+            val artBytes = getArtworkBytes(base.artworkUri)
+            if (subtitle.isNullOrBlank() && artBytes == null) return base
+            return base.buildUpon().apply {
+                if (!subtitle.isNullOrBlank()) setSubtitle(subtitle)
+                if (artBytes != null) setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            }.build()
         }
 
         override fun seekTo(mediaItemIndex: Int, positionMs: Long) {

@@ -8,14 +8,17 @@ import {
   FolderOpen,
   FolderPlus,
   Pencil,
+  Pin,
   Plus,
   Search,
   Trash2,
   X,
 } from "lucide-react";
 import { artProxy, pickThumb } from "../core/app-context.js";
+import { pushPlaylistFolders } from "./FirebaseLibrarySync.js";
 
 const FOLDERS_STORAGE_KEY = "ytm_bc_v1_playlist_folders";
+const TOMBSTONES_STORAGE_KEY = "ytm_bc_v1_playlist_folder_tombstones";
 const FOLDERS_EVENT = "bitchord:playlist-folders-changed";
 
 const FOLDER_COLORS = [
@@ -47,6 +50,7 @@ function loadFoldersFromStorage() {
           ? [...new Set(f.playlistIds.map(normalizePlaylistId).filter(Boolean))]
           : [],
         createdAt: Number(f.createdAt || Date.now()),
+        updatedAt: Number(f.updatedAt || f.createdAt || Date.now()),
       }));
   } catch {
     return [];
@@ -83,11 +87,12 @@ export function usePlaylistFolders() {
       ? [...new Set(folderInput.playlistIds.map(normalizePlaylistId).filter(Boolean))]
       : [];
 
+    const now = Date.now();
     let next;
     if (folderInput?.id && current.some((f) => f.id === folderInput.id)) {
       next = current.map((f) =>
         f.id === folderInput.id
-          ? { ...f, name: cleanName, color: cleanColor, playlistIds: cleanIds }
+          ? { ...f, name: cleanName, color: cleanColor, playlistIds: cleanIds, updatedAt: now }
           : f,
       );
     } else {
@@ -96,24 +101,33 @@ export function usePlaylistFolders() {
         name: cleanName,
         color: cleanColor,
         playlistIds: cleanIds,
-        createdAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
       };
       next = [newFolder, ...current];
     }
     saveFoldersToStorage(next);
     setFolders(next);
+    pushPlaylistFolders();
   };
 
   const deleteFolder = (folderId) => {
     const current = loadFoldersFromStorage();
     const next = current.filter((f) => f.id !== folderId);
+    try {
+      const tombs = JSON.parse(localStorage.getItem(TOMBSTONES_STORAGE_KEY) || "{}") || {};
+      tombs[folderId] = Date.now();
+      localStorage.setItem(TOMBSTONES_STORAGE_KEY, JSON.stringify(tombs));
+    } catch {}
     saveFoldersToStorage(next);
     setFolders(next);
+    pushPlaylistFolders();
   };
 
   const togglePlaylistInFolder = (folderId, rawPlaylistId) => {
     const pid = normalizePlaylistId(rawPlaylistId);
     if (!pid) return;
+    const now = Date.now();
     const current = loadFoldersFromStorage();
     const next = current.map((f) => {
       if (f.id !== folderId) return f;
@@ -123,10 +137,12 @@ export function usePlaylistFolders() {
         playlistIds: has
           ? f.playlistIds.filter((x) => x !== pid)
           : [...f.playlistIds, pid],
+        updatedAt: now,
       };
     });
     saveFoldersToStorage(next);
     setFolders(next);
+    pushPlaylistFolders();
   };
 
   return {
@@ -437,6 +453,8 @@ export function SidebarFolderGroup({
   playlistsInFolder,
   activePage,
   onSelectPlaylist,
+  isPinned = false,
+  onContextMenu,
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -447,6 +465,12 @@ export function SidebarFolderGroup({
         className={`sidebar-pl-row pro-sidebar-folder-row${expanded ? " is-expanded" : ""}`}
         title={`Dossier : ${folder.name}`}
         onClick={() => setExpanded((v) => !v)}
+        onContextMenu={(e) => {
+          if (!onContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenu(e, folder);
+        }}
       >
         <div
           className="sidebar-pl-thumb pro-sidebar-folder-icon"
@@ -457,8 +481,11 @@ export function SidebarFolderGroup({
         <div className="sidebar-pl-meta">
           <div className="sidebar-pl-title">{folder.name}</div>
           <div className="sidebar-pl-sub">
-            {playlistsInFolder.length}{" "}
-            {playlistsInFolder.length <= 1 ? "playlist" : "playlists"}
+            {isPinned && <Pin size={11} className="sp-lib-pin-icon" />}
+            <span>
+              {playlistsInFolder.length}{" "}
+              {playlistsInFolder.length <= 1 ? "playlist" : "playlists"}
+            </span>
           </div>
         </div>
         <span className="pro-sidebar-folder-chevron">

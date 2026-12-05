@@ -1263,6 +1263,13 @@ export class AudioProEngine {
 
     this.crossfadePending = false;
     this.cancelCrossfade();
+    this.decks[0]?.pause();
+    this.decks[1]?.pause();
+    if (this.backend === "iframe") {
+      try {
+        this.ytPlayer?.pauseVideo?.();
+      } catch {}
+    }
     this.buffering = true;
     this.emit(true);
 
@@ -1296,6 +1303,8 @@ export class AudioProEngine {
     this.setDeckGainImmediate(otherIdx, 0);
 
     const targetAudio = this.decks[deckIdx];
+    this.backend = "direct";
+    this.audio = targetAudio;
     const nextDur =
       info.durationMs && info.durationMs > 0
         ? info.durationMs / 1000
@@ -1316,22 +1325,44 @@ export class AudioProEngine {
     };
 
     this.applyPlaybackRateToDecks();
+
+    const waitForEvent = (evName, timeoutMs) =>
+      new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          targetAudio.removeEventListener(evName, finish);
+          targetAudio.removeEventListener("error", finish);
+          window.clearTimeout(timer);
+          resolve();
+        };
+        targetAudio.addEventListener(evName, finish, { once: true });
+        targetAudio.addEventListener("error", finish, { once: true });
+        const timer = window.setTimeout(finish, timeoutMs);
+      });
+
     targetAudio.src = info.streamUrl;
-    const applySeekOnce = () => {
-      if (token !== this.activeLoadToken) return;
-      if (safeStart > 0) {
+    targetAudio.load();
+    await waitForEvent("loadedmetadata", 3500);
+    if (token !== this.activeLoadToken) return false;
+
+    if (safeStart > 0) {
+      try {
+        targetAudio.currentTime = safeStart;
+      } catch {}
+    }
+    if (targetAudio.readyState < 3) {
+      await waitForEvent("canplay", 2000);
+      if (token !== this.activeLoadToken) return false;
+      if (safeStart > 0 && Math.abs((targetAudio.currentTime || 0) - safeStart) > 0.25) {
         try {
           targetAudio.currentTime = safeStart;
         } catch {}
       }
-    };
-    targetAudio.addEventListener("loadedmetadata", applySeekOnce, { once: true });
-    try {
-      targetAudio.currentTime = safeStart;
-    } catch {}
-    targetAudio.load();
+    }
 
-    this.lastKnownPos = safeStart;
+    this.lastKnownPos = Number.isFinite(targetAudio.currentTime) ? targetAudio.currentTime : safeStart;
     this.lastSyncPerf = performance.now();
 
     if (wasPlaying) {

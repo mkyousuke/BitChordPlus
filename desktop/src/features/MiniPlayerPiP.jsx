@@ -90,7 +90,7 @@ function PipContent({
               marginTop: 2,
             }}
           >
-            {artistStr || "YouTube Music — BitChord"}
+            {artistStr || "BitChord+"}
           </div>
           {activeLyricText && (
             <div
@@ -284,7 +284,7 @@ export function MiniPlayerPiP() {
             win.close();
             return;
           }
-          win.document.title = currentTrack?.title || "YouTube Music — BitChord";
+          win.document.title = currentTrack?.title || "BitChord+";
           win.document.documentElement.style.setProperty("--accent", accentColor || "#ff0033");
           win.document.body.style.margin = "0";
           win.document.body.style.overflow = "hidden";

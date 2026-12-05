@@ -108,8 +108,8 @@ internal fun BitChordPlusSettingsContent(
     val strictCanvasVerification by AppSettings.strictCanvasVerification.collectAsStateWithLifecycle()
     val savedDownloads by Downloads.saved.collectAsStateWithLifecycle()
     val activeDownloads by Downloads.active.collectAsStateWithLifecycle()
+    val librarySyncState by FirebaseLibrarySync.state.collectAsStateWithLifecycle()
 
-    var deletingAllDownloads by remember { mutableStateOf(false) }
     val availableUpdate by AppUpdateChecker.available.collectAsStateWithLifecycle()
     val upstreamUpdate by AppUpdateChecker.upstreamAvailable.collectAsStateWithLifecycle()
     var checkingUpdates by remember { mutableStateOf(false) }
@@ -273,6 +273,38 @@ internal fun BitChordPlusSettingsContent(
                     draftFbPassword = ""
                     fbAuthError = null
                     showFirebaseAuthDialog = true
+                },
+            )
+        }
+        val libSyncTitle = "Synchronisation Bibliothèque temps réel"
+        row(libSyncTitle, "sync", "bibliothèque", "firebase", "dossiers", "récents", "temps réel", "bitchord+") {
+            val formattedTime = remember(librarySyncState.lastSyncAt) {
+                if (librarySyncState.lastSyncAt > 0L) {
+                    android.text.format.DateFormat.format("HH:mm:ss", librarySyncState.lastSyncAt).toString()
+                } else {
+                    ""
+                }
+            }
+            SettingsRow(
+                icon = if (librarySyncState.connected) SfIcons.CloudDone else SfIcons.Cloud,
+                title = libSyncTitle,
+                enabled = plusActive,
+                subtitle = buildString {
+                    append(
+                        when {
+                            librarySyncState.connected -> "Connecté · Sync temps réel PC ↔ Mobile"
+                            connectEnabled -> "Synchronisation prête (dossiers & écoutes récentes)"
+                            else -> "Activez BitChord+ Connect pour synchroniser"
+                        },
+                    )
+                    if (formattedTime.isNotEmpty()) append(" · $formattedTime")
+                    librarySyncState.lastError?.takeIf { it.isNotBlank() }?.let { err ->
+                        append(" · $err")
+                    }
+                },
+                onClick = {
+                    FirebaseLibrarySync.syncNowAsync()
+                    Toast.makeText(context, "Synchronisation lancée", Toast.LENGTH_SHORT).show()
                 },
             )
         }

@@ -39,7 +39,7 @@ function createSponsorBlockService(core) {
         categories: JSON.stringify(cats),
       });
       const r = await fetch(`https://sponsor.ajay.app/api/skipSegments?${qs.toString()}`, {
-        headers: { "User-Agent": "YTMusicBitChord/3.0" },
+        headers: { "User-Agent": "BitChordPlus/4.2" },
         signal: AbortSignal.timeout(4000),
       });
 

@@ -154,6 +154,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _homeLoadingMore = MutableStateFlow(false)
 
+    private data class CachedDetail(val page: DetailPage, val fetchedAtMs: Long)
+    private val detailCache = android.util.LruCache<String, CachedDetail>(36)
+    private val detailCacheTtlMs = 2 * 60 * 1000L
+
+    private fun invalidateDetailCache(browseId: String? = null) {
+        if (browseId == null) {
+            detailCache.evictAll()
+        } else {
+            val bare = browseId.removePrefix("VL")
+            detailCache.remove(browseId)
+            detailCache.remove(bare)
+            detailCache.remove("VL$bare")
+        }
+    }
+
     /**
      * Requests still filling out the first Play page. The core feed and each
      * supplement browse run in parallel and publish as they land, so the list
@@ -1213,6 +1228,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (YtMusicRepository.setSaved(current.playlistId, target).isSuccess) {
                 // The Library tab's Albums/Playlists shelf is now out of date.
                 libraryStale = true
+                invalidateDetailCache(browseId)
             } else {
                 setSavedOnPage(browseId, current.saved)
             }
@@ -1236,6 +1252,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (YtMusicRepository.setSubscribed(current.channelId, target).isSuccess) {
                 // The Library tab's Subscriptions shelf is now out of date.
                 libraryStale = true
+                invalidateDetailCache(browseId)
             } else {
                 setSubscribedOnPage(browseId, current.subscribed)
             }
@@ -1455,6 +1472,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     YtMusicRepository.addToPlaylist(playlist.playlistId, chunk.map { it.videoId }).fold(
                         onSuccess = { returned ->
                             libraryStale = true
+                            invalidateDetailCache(playlist.browseId)
                             addedCount += chunk.size
                             chunk.forEach { song ->
                                 appendToOpenPlaylist(playlist.browseId, song, returned[song.videoId])
@@ -1916,6 +1934,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ).fold(
                 onSuccess = {
                     libraryStale = true
+                    invalidateDetailCache(browseId)
                     _detailStack.value = _detailStack.value.map { page ->
                         val songs = (page.songs as? UiState.Success)?.data
                         if (page.browseId != browseId || songs == null) {
@@ -2026,6 +2045,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 onSuccess = {
                     setPlaylistTitle(playlist, name)
                     libraryStale = true
+                    invalidateDetailCache(playlist.browseId)
                 },
                 onFailure = {},
             )
@@ -2064,6 +2084,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ).fold(
                 onSuccess = {
                     libraryStale = true
+                    invalidateDetailCache(playlist.browseId)
                     _detailStack.value = _detailStack.value.map { page ->
                         if (page.browseId != playlist.browseId || page.songs !is UiState.Success) {
                             page
@@ -2098,6 +2119,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         .filterNot { it.browseId == playlist.browseId }
                     navigator.onDetailStackShrunk(_detailStack.value.size)
                     libraryStale = true
+                    invalidateDetailCache(playlist.browseId)
                 },
                 onFailure = {},
             )
@@ -2367,8 +2389,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadExplore() {
         exploreRequested = true
-        _newReleases.value = UiState.Loading
-        _explore.value = UiState.Loading
+        if (_newReleases.value !is UiState.Success) _newReleases.value = UiState.Loading
+        if (_explore.value !is UiState.Success) _explore.value = UiState.Loading
         viewModelScope.launch { fetchNewReleases() }
         viewModelScope.launch { fetchExplore() }
     }
@@ -2529,7 +2551,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun loadHome() {
         val identity = listenerKey()
         val generation = homeLoadGeneration.incrementAndGet()
-        _home.value = UiState.Loading
+        if (_home.value !is UiState.Success) {
+            _home.value = UiState.Loading
+        }
         homeContinuation = null
         homeSeenTitles.clear()
         _homeLoadingMore.value = false
@@ -2751,7 +2775,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun loadLibrary() {
         if (!_signedIn.value) return
         val identity = listenerKey()
-        _library.value = UiState.Loading
+        if (_library.value !is UiState.Success) {
+            _library.value = UiState.Loading
+        }
         viewModelScope.launch { fetchLibrary(identity) }
     }
 
@@ -3790,14 +3816,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val resolved = browseTypeOf(browseId, type)
-        _detailStack.value += DetailPage(
-            browseId = browseId,
-            title = title,
-            subtitle = subtitle,
-            thumbnailUrl = thumbnailUrl,
-            songs = UiState.Loading,
-            type = resolved,
-        )
+        val canUseDetailCache = !browseId.startsWith("local:") &&
+            browseId != CACHE_FOLDER_BROWSE_ID &&
+            com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(browseId) == null &&
+            remoteLibrary(browseId) == null &&
+            !AppSettings.offlineMode.value
+        val cached = if (canUseDetailCache) detailCache.get(browseId) else null
+        val isCacheFresh = cached != null &&
+            (System.currentTimeMillis() - cached.fetchedAtMs) < detailCacheTtlMs
+        if (cached != null) {
+            _detailStack.value += cached.page
+            if (isCacheFresh) return
+        } else {
+            _detailStack.value += DetailPage(
+                browseId = browseId,
+                title = title,
+                subtitle = subtitle,
+                thumbnailUrl = thumbnailUrl,
+                songs = UiState.Loading,
+                type = resolved,
+            )
+        }
+        val silentRefresh = cached != null
         viewModelScope.launch {
             var sections = emptyList<HomeShelf>()
             // Callers that open an artist from a track — the player, the
@@ -3994,9 +4034,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Update by id — the user may have pushed another page meanwhile.
             // A page showing its downloaded copy takes only a real listing: a
             // failed or empty fetch leaves the downloaded tracks up.
+            var refreshedPage: DetailPage? = null
             _detailStack.value = _detailStack.value.map {
                 if (it.browseId == browseId &&
-                    (it.songs is UiState.Loading || (onDevice.isNotEmpty() && state is UiState.Success))
+                    (it.songs is UiState.Loading || ((onDevice.isNotEmpty() || silentRefresh) && state is UiState.Success))
                 ) {
                     it.copy(
                         songs = state,
@@ -4012,10 +4053,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         monthlyListenerCount = monthlyListenerCount,
                         subscription = subscription,
                         releaseDate = releaseDate ?: it.releaseDate,
-                    )
+                    ).also { updated -> refreshedPage = updated }
                 } else {
                     it
                 }
+            }
+            if (canUseDetailCache && state is UiState.Success) {
+                val pageToCache = refreshedPage ?: DetailPage(
+                    browseId = browseId,
+                    title = name ?: title,
+                    subtitle = credit ?: subtitle,
+                    thumbnailUrl = artwork ?: thumbnailUrl,
+                    songs = state,
+                    sections = sections,
+                    suggestedSongs = suggested,
+                    continuation = more,
+                    library = library,
+                    description = description,
+                    subscriberCountText = subscriberCountText,
+                    monthlyListenerCount = monthlyListenerCount,
+                    subscription = subscription,
+                    type = resolved,
+                    releaseDate = releaseDate,
+                )
+                detailCache.put(browseId, CachedDetail(pageToCache, System.currentTimeMillis()))
             }
             // Only once the first page is on screen: [fillIn] appends to it,
             // and has nothing to append to before this.

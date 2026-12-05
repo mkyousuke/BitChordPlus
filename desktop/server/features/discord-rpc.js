@@ -196,7 +196,7 @@ function createDiscordRpcService(core, store) {
     const artists = Array.isArray(track.artists)
       ? track.artists.map((a) => a.name).filter(Boolean).join(", ")
       : "";
-    const state = (artists || track.album?.name || "YouTube Music — BitChord").slice(0, 128);
+    const state = (artists || track.album?.name || "BitChord+").slice(0, 128);
 
     const activity = {
       type: 2, // Listening
@@ -223,7 +223,7 @@ function createDiscordRpcService(core, store) {
         rawUrl && /^https:\/\//i.test(rawUrl) ? rawUrl : DEFAULT_FALLBACK_IMAGE;
       activity.assets = {
         large_image: safeImg,
-        large_text: String(track.album?.name || "YouTube Music — BitChord").slice(0, 128),
+        large_text: String(track.album?.name || "BitChord+").slice(0, 128),
       };
     }
 

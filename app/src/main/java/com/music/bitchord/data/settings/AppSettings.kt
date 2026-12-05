@@ -766,6 +766,11 @@ object AppSettings {
     /** User-created playlist folders inside Library → Playlists. */
     val playlistFolders = MutableStateFlow<List<PlaylistFolder>>(emptyList())
 
+    /** Deleted folder tombstones (`folderId` -> deletion epoch ms) for Firebase LWW sync. */
+    @Volatile
+    private var playlistFolderTombstones: Map<String, Long> = emptyMap()
+    private val librarySyncLock = Any()
+
     /** Last opened / played timestamp (epoch ms) keyed by browseId / shelf key. */
     val libraryRecents = MutableStateFlow<Map<String, Long>>(emptyMap())
 
@@ -1301,6 +1306,7 @@ object AppSettings {
         libraryHiddenSections.value = readStringListPref(KEY_LIBRARY_HIDDEN_SECTIONS).toSet()
         libraryCustomOrder.value = readCustomOrderMapPref()
         playlistFolders.value = readPlaylistFoldersPref()
+        playlistFolderTombstones = readFolderTombstonesPref()
         libraryRecents.value = readLibraryRecentsPref()
         ytmConnectEnabled.value = prefs.getBoolean(KEY_YTM_CONNECT_ENABLED, true)
         ytmConnectFirebaseUrl.value = (prefs.getString(KEY_YTM_CONNECT_FIREBASE_URL, null)
@@ -2344,125 +2350,175 @@ object AppSettings {
     fun createPlaylistFolder(name: String, initialPlaylistIds: List<String> = emptyList()): String {
         val clean = name.trim()
         if (clean.isEmpty()) return ""
+        val now = System.currentTimeMillis()
         val id = "folder:${UUID.randomUUID()}"
         val folder = PlaylistFolder(
             id = id,
             name = clean,
             playlistIds = initialPlaylistIds.filter { it.isNotBlank() }.distinct(),
+            updatedAt = now,
         )
-        savePlaylistFolders(playlistFolders.value + folder)
+        synchronized(librarySyncLock) {
+            if (id in playlistFolderTombstones) {
+                saveFolderTombstonesPref(playlistFolderTombstones - id)
+            }
+            savePlaylistFolders(playlistFolders.value + folder, syncRemote = true)
+        }
         return id
     }
 
     fun renamePlaylistFolder(folderId: String, name: String) {
         val clean = name.trim()
         if (clean.isEmpty()) return
-        savePlaylistFolders(
-            playlistFolders.value.map { if (it.id == folderId) it.copy(name = clean) else it },
-        )
+        val now = System.currentTimeMillis()
+        synchronized(librarySyncLock) {
+            savePlaylistFolders(
+                playlistFolders.value.map {
+                    if (it.id == folderId) it.copy(name = clean, updatedAt = now) else it
+                },
+                syncRemote = true,
+            )
+        }
     }
 
     fun deletePlaylistFolder(folderId: String) {
-        savePlaylistFolders(playlistFolders.value.filterNot { it.id == folderId })
+        val now = System.currentTimeMillis()
+        synchronized(librarySyncLock) {
+            saveFolderTombstonesPref(playlistFolderTombstones + (folderId to now))
+            savePlaylistFolders(
+                playlistFolders.value.filterNot { it.id == folderId },
+                syncRemote = true,
+            )
+        }
     }
 
     fun setPlaylistInFolder(folderId: String, playlistId: String, included: Boolean) {
         if (playlistId.isBlank()) return
-        savePlaylistFolders(
-            playlistFolders.value.map { folder ->
-                if (folder.id != folderId) folder
-                else {
-                    val nextIds = if (included) {
-                        (folder.playlistIds + playlistId).distinct()
-                    } else {
-                        folder.playlistIds.filterNot { it == playlistId }
+        val now = System.currentTimeMillis()
+        synchronized(librarySyncLock) {
+            savePlaylistFolders(
+                playlistFolders.value.map { folder ->
+                    if (folder.id != folderId) folder
+                    else {
+                        val nextIds = if (included) {
+                            (folder.playlistIds + playlistId).distinct()
+                        } else {
+                            folder.playlistIds.filterNot { it == playlistId }
+                        }
+                        folder.copy(playlistIds = nextIds, updatedAt = now)
                     }
-                    folder.copy(playlistIds = nextIds)
-                }
-            },
-        )
+                },
+                syncRemote = true,
+            )
+        }
     }
 
     fun setFoldersForPlaylist(playlistId: String, folderIds: Set<String>) {
         if (playlistId.isBlank()) return
-        savePlaylistFolders(
-            playlistFolders.value.map { folder ->
-                val want = folder.id in folderIds
-                val has = playlistId in folder.playlistIds
-                when {
-                    want && !has -> folder.copy(playlistIds = (folder.playlistIds + playlistId).distinct())
-                    !want && has -> folder.copy(playlistIds = folder.playlistIds.filterNot { it == playlistId })
-                    else -> folder
-                }
-            },
-        )
+        val now = System.currentTimeMillis()
+        synchronized(librarySyncLock) {
+            savePlaylistFolders(
+                playlistFolders.value.map { folder ->
+                    val want = folder.id in folderIds
+                    val has = playlistId in folder.playlistIds
+                    when {
+                        want && !has -> folder.copy(
+                            playlistIds = (folder.playlistIds + playlistId).distinct(),
+                            updatedAt = now,
+                        )
+                        !want && has -> folder.copy(
+                            playlistIds = folder.playlistIds.filterNot { it == playlistId },
+                            updatedAt = now,
+                        )
+                        else -> folder
+                    }
+                },
+                syncRemote = true,
+            )
+        }
     }
 
-    fun recordLibraryRecent(vararg ids: String) {
-        val cleanIds = buildList {
-            for (raw in ids) {
-                val trimmed = raw.trim()
-                if (trimmed.isEmpty()) continue
-                when {
-                    trimmed.startsWith("artist_library:") -> {
-                        val artistId = trimmed.removePrefix("artist_library:")
-                            .substringBefore('|')
-                            .removePrefix("MPLA")
-                            .trim()
-                        if (artistId.isNotEmpty()) {
-                            add(artistId)
-                            add("MPLA$artistId")
-                        }
-                    }
-                    trimmed.startsWith("MPLAUC") -> {
-                        val artistId = trimmed.removePrefix("MPLA")
+    private fun expandSyncIdAliases(raw: String): List<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return buildList {
+            when {
+                trimmed.startsWith("artist_library:") -> {
+                    val artistId = trimmed.removePrefix("artist_library:")
+                        .substringBefore('|')
+                        .removePrefix("MPLA")
+                        .trim()
+                    if (artistId.isNotEmpty()) {
                         add(artistId)
-                        add(trimmed)
+                        add("MPLA$artistId")
                     }
-                    trimmed.startsWith("UC") -> {
-                        add(trimmed)
-                        add("MPLA$trimmed")
+                }
+                trimmed.startsWith("artist:") -> {
+                    val artistId = trimmed.removePrefix("artist:").removePrefix("MPLA").trim()
+                    if (artistId.isNotEmpty()) {
+                        add(artistId)
+                        add("MPLA$artistId")
                     }
-                    trimmed.startsWith("local:playlist:") -> {
-                        add(trimmed)
-                        val bare = trimmed.removePrefix("local:playlist:")
-                        if (bare.isNotEmpty()) {
-                            add(bare)
-                            if (bare.startsWith("VL")) add(bare.removePrefix("VL")) else add("VL$bare")
-                        }
+                }
+                trimmed.startsWith("album:") -> {
+                    val albumId = trimmed.removePrefix("album:").trim()
+                    if (albumId.isNotEmpty()) add(albumId)
+                }
+                trimmed.startsWith("playlist:") -> {
+                    val bare = trimmed.removePrefix("playlist:").removePrefix("VL").trim()
+                    if (bare.isNotEmpty()) {
+                        add(bare)
+                        add("VL$bare")
+                        add("local:playlist:$bare")
                     }
-                    trimmed.startsWith("VL") -> {
-                        add(trimmed)
-                        val bare = trimmed.removePrefix("VL")
-                        if (bare.isNotEmpty()) {
-                            add(bare)
-                            add("local:playlist:$bare")
-                        }
-                        add("local:playlist:$trimmed")
+                }
+                trimmed.startsWith("MPLAUC") -> {
+                    val artistId = trimmed.removePrefix("MPLA")
+                    add(artistId)
+                    add(trimmed)
+                }
+                trimmed.startsWith("UC") -> {
+                    add(trimmed)
+                    add("MPLA$trimmed")
+                }
+                trimmed.startsWith("local:playlist:") -> {
+                    add(trimmed)
+                    val bare = trimmed.removePrefix("local:playlist:")
+                    if (bare.isNotEmpty()) {
+                        add(bare)
+                        if (bare.startsWith("VL")) add(bare.removePrefix("VL")) else add("VL$bare")
                     }
-                    else -> {
-                        add(trimmed)
-                        add("VL$trimmed")
-                        add("local:playlist:$trimmed")
+                }
+                trimmed.startsWith("VL") -> {
+                    add(trimmed)
+                    val bare = trimmed.removePrefix("VL")
+                    if (bare.isNotEmpty()) {
+                        add(bare)
+                        add("local:playlist:$bare")
                     }
+                    add("local:playlist:$trimmed")
+                }
+                else -> {
+                    add(trimmed)
+                    add("VL$trimmed")
+                    add("local:playlist:$trimmed")
                 }
             }
         }.distinct()
-        if (cleanIds.isEmpty()) return
-        val now = System.currentTimeMillis()
-        val updated = LinkedHashMap(libraryRecents.value)
-        cleanIds.forEachIndexed { idx, id ->
-            // Slight ordering preservation when multiple ids (e.g. album + artist) are stamped together.
-            updated[id] = maxOf(now + (cleanIds.size - idx), (updated[id] ?: 0L))
-        }
-        val capped = if (updated.size > MAX_LIBRARY_RECENTS) {
-            updated.entries
+    }
+
+    private fun capLibraryRecents(map: Map<String, Long>): Map<String, Long> =
+        if (map.size > MAX_LIBRARY_RECENTS) {
+            map.entries
                 .sortedByDescending { it.value }
                 .take(MAX_LIBRARY_RECENTS)
                 .associate { it.key to it.value }
         } else {
-            updated
+            map
         }
+
+    private fun saveLibraryRecents(updated: Map<String, Long>) {
+        val capped = capLibraryRecents(updated)
         libraryRecents.value = capped
         prefs.edit().putString(
             KEY_LIBRARY_RECENTS,
@@ -2470,18 +2526,137 @@ object AppSettings {
         ).apply()
     }
 
-    private fun savePlaylistFolders(folders: List<PlaylistFolder>) {
+    fun recordLibraryRecent(vararg ids: String) {
+        val cleanIds = ids.flatMap { expandSyncIdAliases(it) }.distinct()
+        if (cleanIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        synchronized(librarySyncLock) {
+            val updated = LinkedHashMap(libraryRecents.value)
+            cleanIds.forEachIndexed { idx, id ->
+                // Slight ordering preservation when multiple ids (e.g. album + artist) are stamped together.
+                updated[id] = maxOf(now + (cleanIds.size - idx), (updated[id] ?: 0L))
+            }
+            saveLibraryRecents(updated)
+        }
+        com.music.bitchord.plus.FirebaseLibrarySync.schedulePush(includeRecency = true)
+    }
+
+    fun mergeRemoteLibraryRecents(remote: Map<String, Long>): Boolean {
+        if (remote.isEmpty()) return false
+        var changed = false
+        synchronized(librarySyncLock) {
+            val updated = LinkedHashMap(libraryRecents.value)
+            for ((rawKey, ts) in remote) {
+                if (ts <= 0L) continue
+                for (alias in expandSyncIdAliases(rawKey)) {
+                    if (ts > (updated[alias] ?: 0L)) {
+                        updated[alias] = ts
+                        changed = true
+                    }
+                }
+            }
+            if (changed) {
+                saveLibraryRecents(updated)
+            }
+        }
+        return changed
+    }
+
+    fun mergeRemotePlaylistFolders(
+        remote: Map<String, com.music.bitchord.plus.RemoteFolderPayload>,
+    ): Boolean {
+        if (remote.isEmpty()) return false
+        var changed = false
+        synchronized(librarySyncLock) {
+            val byId = LinkedHashMap<String, PlaylistFolder>()
+            for (f in playlistFolders.value) {
+                byId[f.id] = f
+            }
+            val nextTombstones = LinkedHashMap(playlistFolderTombstones)
+            var tombstonesChanged = false
+
+            for ((fid, rf) in remote) {
+                val id = rf.id.ifBlank { fid }.trim()
+                if (id.isEmpty()) continue
+                val rUpdated = rf.updatedAt
+                val localDeletedAt = nextTombstones[id] ?: 0L
+                if (rf.deleted) {
+                    if (rUpdated > localDeletedAt) {
+                        nextTombstones[id] = rUpdated
+                        tombstonesChanged = true
+                        if (byId.remove(id) != null) {
+                            changed = true
+                        }
+                    }
+                    continue
+                }
+                if (localDeletedAt > 0L && localDeletedAt >= rUpdated) continue
+                val existing = byId[id]
+                val lUpdated = existing?.updatedAt ?: 0L
+                if (existing == null || rUpdated > lUpdated) {
+                    val cleanPlaylists = rf.playlistIds
+                        .map { it.trim().removePrefix("VL") }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                    val resolvedName = rf.name.trim().ifEmpty { existing?.name ?: "Dossier" }
+                    val resolvedColor = rf.color.ifBlank { existing?.color ?: "#ff0033" }
+                    byId[id] = PlaylistFolder(
+                        id = id,
+                        name = resolvedName,
+                        playlistIds = cleanPlaylists,
+                        color = resolvedColor,
+                        updatedAt = if (rUpdated > 0L) rUpdated else System.currentTimeMillis(),
+                    )
+                    changed = true
+                }
+            }
+
+            if (tombstonesChanged) {
+                saveFolderTombstonesPref(nextTombstones)
+            }
+            if (changed) {
+                savePlaylistFolders(byId.values.toList(), syncRemote = false)
+            }
+        }
+        return changed
+    }
+
+    fun exportFolderTombstones(): Map<String, Long> =
+        synchronized(librarySyncLock) { playlistFolderTombstones }
+
+    private fun savePlaylistFolders(folders: List<PlaylistFolder>, syncRemote: Boolean = false) {
         playlistFolders.value = folders
         prefs.edit().putString(
             KEY_PLAYLIST_FOLDERS,
             settingsJson.encodeToString(playlistFolderListSerializer, folders),
         ).apply()
+        if (syncRemote) {
+            com.music.bitchord.plus.FirebaseLibrarySync.schedulePush(includeFolders = true)
+        }
     }
 
     private fun readPlaylistFoldersPref(): List<PlaylistFolder> = runCatching {
         val raw = prefs.getString(KEY_PLAYLIST_FOLDERS, null) ?: return emptyList()
         settingsJson.decodeFromString(playlistFolderListSerializer, raw)
     }.getOrDefault(emptyList())
+
+    private fun readFolderTombstonesPref(): Map<String, Long> = runCatching {
+        val raw = prefs.getString(KEY_PLAYLIST_FOLDER_TOMBSTONES, null) ?: return emptyMap()
+        settingsJson.decodeFromString(recentsSerializer, raw)
+    }.getOrDefault(emptyMap())
+
+    private fun saveFolderTombstonesPref(tombstones: Map<String, Long>) {
+        val capped = if (tombstones.size > 100) {
+            tombstones.entries.sortedByDescending { it.value }.take(100).associate { it.key to it.value }
+        } else {
+            tombstones
+        }
+        playlistFolderTombstones = capped
+        prefs.edit().putString(
+            KEY_PLAYLIST_FOLDER_TOMBSTONES,
+            settingsJson.encodeToString(recentsSerializer, capped),
+        ).apply()
+    }
 
     private fun readLibraryRecentsPref(): Map<String, Long> = runCatching {
         val raw = prefs.getString(KEY_LIBRARY_RECENTS, null) ?: return emptyMap()
@@ -2491,18 +2666,21 @@ object AppSettings {
     fun setYtmConnectEnabled(enabled: Boolean) {
         ytmConnectEnabled.value = enabled
         prefs.edit().putBoolean(KEY_YTM_CONNECT_ENABLED, enabled).apply()
+        com.music.bitchord.plus.FirebaseLibrarySync.reconnect()
     }
 
     fun setYtmConnectFirebaseUrl(url: String) {
         val clean = url.trim().trimEnd('/').ifEmpty { DEFAULT_YTM_CONNECT_FIREBASE_URL }
         ytmConnectFirebaseUrl.value = clean
         prefs.edit().putString(KEY_YTM_CONNECT_FIREBASE_URL, clean).apply()
+        com.music.bitchord.plus.FirebaseLibrarySync.reconnect()
     }
 
     fun setYtmConnectRoomCode(code: String) {
         val clean = code.trim().uppercase().ifEmpty { DEFAULT_YTM_CONNECT_ROOM_CODE }
         ytmConnectRoomCode.value = clean
         prefs.edit().putString(KEY_YTM_CONNECT_ROOM_CODE, clean).apply()
+        com.music.bitchord.plus.FirebaseLibrarySync.reconnect()
     }
 
     fun setYtmConnectBidirectional(enabled: Boolean) {
@@ -3040,6 +3218,7 @@ object AppSettings {
     private const val KEY_LIBRARY_HIDDEN_SECTIONS = "library_hidden_sections"
     private const val KEY_LIBRARY_CUSTOM_ORDER = "library_custom_order"
     private const val KEY_PLAYLIST_FOLDERS = "playlist_folders"
+    private const val KEY_PLAYLIST_FOLDER_TOMBSTONES = "playlist_folder_tombstones"
     private const val KEY_LIBRARY_RECENTS = "library_recents"
     private const val MAX_LIBRARY_RECENTS = 500
     private const val KEY_YTM_CONNECT_ENABLED = "ytm_connect_enabled"

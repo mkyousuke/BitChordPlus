@@ -12,7 +12,7 @@ const ROOT = path.resolve(__dirname, "..");
 const BUILD_DIR = path.join(ROOT, "build-exe");
 const DIST_DIR = path.join(ROOT, "dist");
 const NATIVE_WIN_DIR = path.join(ROOT, "native", "win");
-const OUTPUT_EXE = path.join(BUILD_DIR, "YT-Music-BitChord.exe");
+const OUTPUT_EXE = path.join(BUILD_DIR, "BitChordPlus.exe");
 
 function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, {
@@ -150,7 +150,7 @@ async function main() {
         "version-string": {
           ProductName: "BitChord+",
           FileDescription: "BitChord+ Client Desktop",
-          OriginalFilename: "YT-Music-BitChord.exe",
+          OriginalFilename: "BitChordPlus.exe",
           CompanyName: "BitChord+",
           LegalCopyright: "BitChord+ Client",
         },

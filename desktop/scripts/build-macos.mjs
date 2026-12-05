@@ -8,7 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version || "4.0.14";
 const NODE_VERSION = "v22.15.1";
-const APP_BUNDLE_NAME = "YouTube Music — BitChord.app";
+const APP_BUNDLE_NAME = "BitChord+.app";
 const BUILD_ALL = process.argv.includes("--all");
 
 const DIST_DIR = path.join(ROOT, "dist");
@@ -24,14 +24,14 @@ const TARGETS = [
     label: "Apple Silicon (M1 / M2 / M3 / M4)",
     tarName: `node-${NODE_VERSION}-darwin-arm64.tar.gz`,
     expectedCpuType: 0x0100000c,
-    zipName: `YT-Music-BitChord-v${APP_VERSION}-macOS-AppleSilicon-arm64.zip`,
+    zipName: `BitChordPlus-v${APP_VERSION}-macOS-AppleSilicon-arm64.zip`,
   },
   {
     arch: "x64",
     label: "Intel Mac (x86_64)",
     tarName: `node-${NODE_VERSION}-darwin-x64.tar.gz`,
     expectedCpuType: 0x01000007,
-    zipName: `YT-Music-BitChord-v${APP_VERSION}-macOS-Intel-x64.zip`,
+    zipName: `BitChordPlus-v${APP_VERSION}-macOS-Intel-x64.zip`,
   },
 ];
 
@@ -152,17 +152,17 @@ function buildInfoPlist() {
   <key>CFBundleDevelopmentRegion</key>
   <string>fr</string>
   <key>CFBundleDisplayName</key>
-  <string>YouTube Music — BitChord</string>
+  <string>BitChord+</string>
   <key>CFBundleExecutable</key>
-  <string>YT-Music-BitChord</string>
+  <string>BitChordPlus</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.bitchord.ytmusic</string>
+  <string>com.bitchord.plus</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>YouTube Music — BitChord</string>
+  <string>BitChord+</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -247,7 +247,7 @@ fi
 DEST_APP="$DEST_DIR/${APP_BUNDLE_NAME}"
 
 echo "================================================"
-echo " Installation YouTube Music — BitChord v${APP_VERSION}"
+echo " Installation BitChord+ v${APP_VERSION}"
 echo "================================================"
 
 if [ ! -d "$SRC_APP" ]; then
@@ -266,15 +266,17 @@ if [ -f "$INST_FILE" ]; then
   fi
 fi
 pkill -f "YTMWebViewHost" >/dev/null 2>&1 || true
+pkill -f "BitChordPlus" >/dev/null 2>&1 || true
 pkill -f "YT-Music-BitChord" >/dev/null 2>&1 || true
 pkill -f "app/server.cjs" >/dev/null 2>&1 || true
 sleep 0.6
 pkill -9 -f "YTMWebViewHost" >/dev/null 2>&1 || true
+pkill -9 -f "BitChordPlus" >/dev/null 2>&1 || true
 pkill -9 -f "YT-Music-BitChord" >/dev/null 2>&1 || true
 pkill -9 -f "app/server.cjs" >/dev/null 2>&1 || true
 rm -f "$INST_FILE"
 rm -rf "$APP_SUPPORT_DIR/host"
-rm -rf "$HOME/Library/Caches/com.bitchord.ytm" "$HOME/Library/Caches/YTMWebViewHost" "$HOME/Library/WebKit/com.bitchord.ytm" >/dev/null 2>&1 || true
+rm -rf "$HOME/Library/Caches/com.bitchord.ytm" "$HOME/Library/Caches/com.bitchord.plus" "$HOME/Library/Caches/YTMWebViewHost" "$HOME/Library/WebKit/com.bitchord.ytm" "$HOME/Library/WebKit/com.bitchord.plus" >/dev/null 2>&1 || true
 
 echo "2/4 Suppression de l’attribut Gatekeeper (quarantaine)..."
 xattr -dr com.apple.quarantine "$SRC_APP" >/dev/null 2>&1 || true
@@ -282,7 +284,7 @@ xattr -dr com.apple.quarantine "$SRC_APP" >/dev/null 2>&1 || true
 echo "3/4 Copie dans $DEST_APP..."
 rm -rf "$DEST_APP"
 cp -R "$SRC_APP" "$DEST_APP"
-chmod +x "$DEST_APP/Contents/MacOS/YT-Music-BitChord" "$DEST_APP/Contents/Resources/bin/node"
+chmod +x "$DEST_APP/Contents/MacOS/BitChordPlus" "$DEST_APP/Contents/Resources/bin/node"
 xattr -dr com.apple.quarantine "$DEST_APP" >/dev/null 2>&1 || true
 
 # Compilation optionnelle du hôte WKWebView natif directement dans le .app si Swift est déjà installé
@@ -307,18 +309,18 @@ if [ -x "$NATIVE_HOST" ] && command -v codesign >/dev/null 2>&1; then
   codesign --force --sign - "$NATIVE_HOST" >/dev/null 2>&1 || true
 fi
 
-echo "4/4 Lancement de YouTube Music — BitChord v${APP_VERSION}..."
+echo "4/4 Lancement de BitChord+ v${APP_VERSION}..."
 open "$DEST_APP"
 echo "Installation terminée !"
 `;
 }
 
 function buildMacReadme(target) {
-  return `YouTube Music — BitChord Pro v${APP_VERSION} pour MacBook (${target.label})
+  return `BitChord+ Desktop v${APP_VERSION} pour MacBook (${target.label})
 =======================================================================
 
 1. Installation rapide (recommandée) :
-   - Double-cliquez sur « Installer-BitChord-macOS.command ».
+   - Double-cliquez sur « Installer-BitChordPlus-macOS.command ».
    - Si macOS bloque l’ouverture la première fois : clic droit → Ouvrir → Ouvrir
      (ou Réglages Système → Confidentialité et sécurité → Ouvrir quand même).
    - L’application est copiée automatiquement dans /Applications et lancée.
@@ -348,7 +350,7 @@ function zipFolderWithUnixPerms(folderPath, outZipPath) {
   const pyZip = `
 import os, sys, zipfile
 src_dir, out_zip = sys.argv[1], sys.argv[2]
-exec_names = {"YT-Music-BitChord", "node", "Installer-BitChord-macOS.command", "YTMWebViewHost"}
+exec_names = {"BitChordPlus", "node", "Installer-BitChordPlus-macOS.command", "YTMWebViewHost"}
 with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
     for root, dirs, files in os.walk(src_dir):
         dirs.sort()
@@ -370,7 +372,7 @@ with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslev
 async function main() {
   const ACTIVE_TARGETS = BUILD_ALL ? TARGETS : TARGETS.filter((t) => t.arch === "arm64");
   console.log(
-    `=== Build macOS BitChord Pro v${APP_VERSION} (${ACTIVE_TARGETS.map((t) => t.arch).join(" + ")}) ===`,
+    `=== Build macOS BitChord+ v${APP_VERSION} (${ACTIVE_TARGETS.map((t) => t.arch).join(" + ")}) ===`,
   );
   fs.mkdirSync(STAGE_DIR, { recursive: true });
 
@@ -434,7 +436,7 @@ async function main() {
     fs.mkdirSync(path.join(resDir, "native"), { recursive: true });
 
     writeLfFile(path.join(contentsDir, "Info.plist"), plistContent);
-    writeLfFile(path.join(macosDir, "YT-Music-BitChord"), launcherContent);
+    writeLfFile(path.join(macosDir, "BitChordPlus"), launcherContent);
     fs.copyFileSync(ICNS_PATH, path.join(resDir, "AppIcon.icns"));
     fs.copyFileSync(serverCjsPath, path.join(resDir, "app", "server.cjs"));
     copyDirRecursive(DIST_DIR, path.join(resDir, "app", "dist"));
@@ -453,7 +455,7 @@ async function main() {
       } catch {}
     }
 
-    writeLfFile(path.join(archDir, "Installer-BitChord-macOS.command"), installerContent);
+    writeLfFile(path.join(archDir, "Installer-BitChordPlus-macOS.command"), installerContent);
     writeLfFile(path.join(archDir, "LISEZ-MOI-macOS.txt"), buildMacReadme(target));
 
     console.log(`6/6 Création archive ZIP avec droits Unix +x (${target.zipName})...`);

@@ -29,4 +29,6 @@ data class PlaylistFolder(
     val id: String,
     val name: String,
     val playlistIds: List<String> = emptyList(),
+    val color: String = "#ff0033",
+    val updatedAt: Long = 0L,
 )

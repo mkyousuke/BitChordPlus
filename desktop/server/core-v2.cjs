@@ -77,7 +77,7 @@ var ro = zt(Yg(), 1),
   rt = zt(require("node:sea"), 1),
   Jv = require("node:url"),
   { AsyncLocalStorage } = require("node:async_hooks");
-var Et = "4.0.15";
+var Et = "4.2.1";
 const reqLocaleAls = new AsyncLocalStorage();
 const LOCALE_MAP = {
   fr: { hl: "fr", gl: "FR", acceptLang: "fr-FR,fr;q=0.9,en;q=0.8" },
@@ -2554,7 +2554,9 @@ async function v0(t, e) {
     v = [],
     x = [],
     y = [],
-    A = [];
+    A = [],
+    albumsMore = null,
+    singlesMore = null;
   for (let k of u) {
     let S = k?.musicShelfRenderer;
     if (S && f.length === 0) {
@@ -2571,10 +2573,15 @@ async function v0(t, e) {
       (c = Z(k.musicDescriptionShelfRenderer.description));
     let I = k?.musicCarouselShelfRenderer;
     if (!I) continue;
-    let q = (Z(I.header?.musicCarouselShelfBasicHeaderRenderer?.title) || "")
-        .toLowerCase()
-        .startsWith("single"),
+    let hdr = I.header?.musicCarouselShelfBasicHeaderRenderer,
+      moreEp = (hdr?.moreContentButton?.buttonRenderer?.navigationEndpoint || hdr?.title?.runs?.[0]?.navigationEndpoint)?.browseEndpoint,
+      q = (Z(hdr?.title) || "").toLowerCase().startsWith("single"),
       z = q ? "Single" : "Album";
+    if (moreEp?.browseId) {
+      let epObj = { browseId: moreEp.browseId, params: moreEp.params || null };
+      if (q && !singlesMore) singlesMore = epObj;
+      else if (!q && !albumsMore) albumsMore = epObj;
+    }
     for (let G of U(I.contents)) {
       let B = on(G?.musicTwoRowItemRenderer);
       if (B)
@@ -2616,6 +2623,8 @@ async function v0(t, e) {
       topPlaylist: m,
       albums: dedupeArtistAlbums(v),
       singles: cleanSingles,
+      albumsMore,
+      singlesMore,
       playlists: y,
       similar: A,
     }
@@ -3564,20 +3573,33 @@ async function Jg(t, e, n = {}) {
     r = Math.max(1e3, n.budgetMs ?? 8e3),
     a = Date.now(),
     o = t === "playlists" ? fA : mA,
-    s = t === "playlists" ? "FEmusic_liked_playlists" : "FEmusic_liked_albums",
+    s =
+      t === "playlists"
+        ? "FEmusic_liked_playlists"
+        : t === "artists"
+          ? "FEmusic_library_corpus_artists"
+          : "FEmusic_liked_albums",
     c = [],
     l = new Set(),
     u = new Set(),
     d = { card: null },
     f = null;
-  try {
-    let g = await se("browse", { continuation: o }, e),
-      v = La(g);
-    (Na(v.cards, t, l, c, d), (f = v.continuation), u.add(o));
-  } catch {}
+  if (t !== "artists") {
+    try {
+      let g = await se("browse", { continuation: o }, e),
+        v = La(g);
+      (Na(v.cards, t, l, c, d), (f = v.continuation), u.add(o));
+    } catch {}
+  }
   if (c.length === 0 && !d.card && !f)
     try {
       let g = await se("browse", { browseId: s }, e),
+        v = La(g);
+      (Na(v.cards, t, l, c, d), (f = v.continuation));
+    } catch {}
+  if (t === "artists" && c.length === 0 && !f)
+    try {
+      let g = await se("browse", { browseId: "FEmusic_library_corpus_artists" }, e),
         v = La(g);
       (Na(v.cards, t, l, c, d), (f = v.continuation));
     } catch {}
@@ -3610,19 +3632,26 @@ async function C0(t) {
     return {
       playlists: [],
       albums: [],
+      artists: [],
       playlistsContinuation: null,
       albumsContinuation: null,
+      artistsContinuation: null,
       history: [],
       historyContinuation: null,
       liked: null,
     };
-  let [n, i, r, a] = await Promise.all([
+  let [n, i, ar, r, a] = await Promise.all([
       Jg("playlists", e, { maxPages: 20, budgetMs: 8e3 }).catch(() => ({
         cards: [],
         continuation: null,
         likedCard: null,
       })),
       Jg("albums", e, { maxPages: 20, budgetMs: 8e3 }).catch(() => ({
+        cards: [],
+        continuation: null,
+        likedCard: null,
+      })),
+      Jg("artists", e, { maxPages: 8, budgetMs: 6e3 }).catch(() => ({
         cards: [],
         continuation: null,
         likedCard: null,
@@ -3667,8 +3696,10 @@ async function C0(t) {
     {
       playlists: o,
       albums: s,
+      artists: ar.cards,
       playlistsContinuation: n.continuation,
       albumsContinuation: i.continuation,
+      artistsContinuation: ar.continuation,
       history: r.tracks,
       historyContinuation: r.continuation,
       liked: l,
@@ -10908,6 +10939,52 @@ ae.get("/api/playlist/:id", async (t, e) => {
     });
   }
 });
+const artistThumbCache = new Map();
+ae.post("/api/artists/thumbs", async (t, e) => {
+  try {
+    let rawIds = Array.isArray(t.body?.ids) ? t.body.ids : [];
+    let ids = [...new Set(rawIds.map((x) => String(x || "").trim()).filter(Boolean))].slice(0, 30);
+    let out = {};
+    let pending = [];
+    for (let id of ids) {
+      if (artistThumbCache.has(id)) {
+        let hit = artistThumbCache.get(id);
+        if (hit) out[id] = hit;
+      } else {
+        pending.push(id);
+      }
+    }
+    if (pending.length > 0) {
+      let auth = Re(t);
+      let cursor = 0;
+      let worker = async () => {
+        while (cursor < pending.length) {
+          let id = pending[cursor++];
+          try {
+            let n = await se("browse", { browseId: id }, auth);
+            let h = n?.header?.musicImmersiveHeaderRenderer || n?.header?.musicVisualHeaderRenderer;
+            let list = dt(h?.thumbnail?.musicThumbnailRenderer);
+            let chosen = Array.isArray(list) && list.length > 0
+              ? (list.find((x) => (x.width || 0) >= 180) || list[0])?.url || ""
+              : "";
+            artistThumbCache.set(id, chosen);
+            if (artistThumbCache.size > 500) {
+              let firstKey = artistThumbCache.keys().next().value;
+              if (firstKey) artistThumbCache.delete(firstKey);
+            }
+            if (chosen) out[id] = chosen;
+          } catch {
+            artistThumbCache.set(id, "");
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, pending.length) }, () => worker()));
+    }
+    e.json({ thumbs: out });
+  } catch {
+    e.json({ thumbs: {} });
+  }
+});
 ae.get("/api/artist/:id", async (t, e) => {
   try {
     let n = await v0(t.params.id, Re(t));
@@ -10915,6 +10992,78 @@ ae.get("/api/artist/:id", async (t, e) => {
   } catch (n) {
     e.status(502).json({
       error: n?.message || "Impossible de charger l\u2019artiste",
+    });
+  }
+});
+ae.get("/api/artist-releases", async (t, e) => {
+  try {
+    let browseId = String(t.query.browseId || "").trim();
+    if (!browseId) {
+      return e.json({ items: [] });
+    }
+    let params = String(t.query.params || "").trim() || void 0;
+    let kind = String(t.query.kind || "album").toLowerCase() === "single" ? "single" : "album";
+    let artistName = String(t.query.artistName || "").trim();
+    let artistId = String(t.query.artistId || "").trim();
+    let auth = Re(t);
+    let label = kind === "single" ? "Single" : "Album";
+    let fallbackLinks = artistId && artistName ? [{ name: artistName, id: artistId }] : [];
+    let rawCards = [];
+    let nextToken = null;
+
+    const collectPage = (resp) => {
+      nextToken = null;
+      let secs = U(
+        resp?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents ||
+          resp?.continuationContents?.sectionListContinuation?.contents,
+      );
+      let gridDirect = resp?.continuationContents?.gridContinuation;
+      let itemsList = [];
+      for (let sec of secs) {
+        if (sec?.gridRenderer?.items) itemsList.push(...U(sec.gridRenderer.items));
+        if (sec?.musicGridRenderer?.items) itemsList.push(...U(sec.musicGridRenderer.items));
+        if (sec?.musicCarouselShelfRenderer?.contents) itemsList.push(...U(sec.musicCarouselShelfRenderer.contents));
+        if (!nextToken) {
+          let cont =
+            sec?.gridRenderer?.continuations?.[0]?.nextContinuationData?.continuation ||
+            sec?.musicGridRenderer?.continuations?.[0]?.nextContinuationData?.continuation;
+          if (cont) nextToken = cont;
+        }
+      }
+      if (gridDirect?.items) {
+        itemsList.push(...U(gridDirect.items));
+        let cont = gridDirect?.continuations?.[0]?.nextContinuationData?.continuation;
+        if (cont) nextToken = cont;
+      }
+      for (let entry of itemsList) {
+        let mtr = entry?.musicTwoRowItemRenderer;
+        let card = on(mtr);
+        if (!card || card.target?.kind !== "album") continue;
+        rawCards.push({
+          ...card,
+          _explicit: hasExplicitSubtitleBadge(mtr),
+          subtitle: [label, artistName, card.subtitle].filter(Boolean).join(" \u2022 "),
+          links: card.links?.length ? card.links : fallbackLinks,
+        });
+      }
+    };
+
+    let firstResp = await se("browse", params ? { browseId, params } : { browseId }, auth);
+    collectPage(firstResp);
+    for (let step = 0; step < 3 && nextToken; step += 1) {
+      let contResp = await se("browse", { continuation: nextToken }, auth).catch(() => null);
+      if (!contResp) break;
+      collectPage(contResp);
+    }
+
+    let items =
+      kind === "album"
+        ? dedupeArtistAlbums(rawCards)
+        : rawCards.map(({ _explicit, ...rest }) => rest);
+    e.json({ items });
+  } catch (n) {
+    e.status(502).json({
+      error: n?.message || "Impossible de charger la discographie",
     });
   }
 });

@@ -2,11 +2,11 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_VERSION="3.9.0"
-APP_NAME="YouTube Music — BitChord.app"
+APP_VERSION="4.2.1"
+APP_NAME="BitChord+.app"
 OUT_DIR="$ROOT_DIR/build-macos/native-dmg"
 APP_DIR="$OUT_DIR/$APP_NAME"
-DMG_PATH="$ROOT_DIR/build-macos/YT-Music-BitChord-v${APP_VERSION}-macOS.dmg"
+DMG_PATH="$ROOT_DIR/build-macos/BitChordPlus-v${APP_VERSION}-macOS.dmg"
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "Ce script natif DMG doit être exécuté sur macOS (utilisez 'node scripts/build-macos.mjs' sous Windows)."
@@ -42,17 +42,17 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>fr</string>
   <key>CFBundleDisplayName</key>
-  <string>YouTube Music — BitChord</string>
+  <string>BitChord+</string>
   <key>CFBundleExecutable</key>
-  <string>YT-Music-BitChord</string>
+  <string>BitChordPlus</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.bitchord.ytmusic</string>
+  <string>com.bitchord.plus</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>YouTube Music — BitChord</string>
+  <string>BitChord+</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -74,7 +74,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-cat > "$APP_DIR/Contents/MacOS/YT-Music-BitChord" <<'EOF'
+cat > "$APP_DIR/Contents/MacOS/BitChordPlus" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 MACOS_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -89,7 +89,7 @@ else
   exec "$APP_RES/bin/node" "$APP_RES/app/server.cjs"
 fi
 EOF
-chmod +x "$APP_DIR/Contents/MacOS/YT-Music-BitChord"
+chmod +x "$APP_DIR/Contents/MacOS/BitChordPlus"
 
 if [ -x "$APP_DIR/Contents/MacOS/YTMWebViewHost" ] && command -v codesign >/dev/null 2>&1; then
   codesign --force --sign - "$APP_DIR/Contents/MacOS/YTMWebViewHost" || true
@@ -97,5 +97,5 @@ fi
 
 rm -f "$DMG_PATH"
 ln -sfn /Applications "$OUT_DIR/Applications"
-hdiutil create -volname "YouTube Music — BitChord" -srcfolder "$OUT_DIR" -ov -format UDZO "$DMG_PATH"
+hdiutil create -volname "BitChord+" -srcfolder "$OUT_DIR" -ov -format UDZO "$DMG_PATH"
 echo "DMG créé : $DMG_PATH"

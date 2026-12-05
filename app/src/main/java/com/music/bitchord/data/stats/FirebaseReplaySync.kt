@@ -24,8 +24,8 @@ import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Bidirectional Replay sync over Firebase RTDB, sharing the same room (`MAXIME`
- * by default) as BitChord+ Connect so Android and `ytm-bitchord` PC
+ * Bidirectional Replay sync over Firebase RTDB, sharing the configured room
+ * code as BitChord+ Connect so Android and BitChord+ Desktop
  * merge their listening histories seamlessly without double-counting.
  *
  * Month buckets are stored inside a single JSON string `payload` field so
@@ -213,14 +213,15 @@ object FirebaseReplaySync {
         }
     }
 
-    private fun listRemoteDeviceIds(replayRoot: String): List<String> {
+    private suspend fun listRemoteDeviceIds(replayRoot: String): List<String> {
         val raw = getJson("$replayRoot.json?shallow=true") ?: return emptyList()
         val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return emptyList()
         return obj.keys.toList()
     }
 
-    private fun getJson(url: String): String? = runCatching {
-        val req = Request.Builder().url(url).build()
+    private suspend fun getJson(url: String): String? = runCatching {
+        val authed = com.music.bitchord.plus.FirebaseAuthManager.appendAuth(url)
+        val req = Request.Builder().url(authed).build()
         Http.client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val text = resp.body?.string()?.trim() ?: return null
@@ -228,9 +229,10 @@ object FirebaseReplaySync {
         }
     }.getOrNull()
 
-    private fun putJson(url: String, body: String): Boolean = runCatching {
+    private suspend fun putJson(url: String, body: String): Boolean = runCatching {
+        val authed = com.music.bitchord.plus.FirebaseAuthManager.appendAuth(url)
         val req = Request.Builder()
-            .url(url)
+            .url(authed)
             .put(body.toRequestBody(jsonMediaType))
             .build()
         Http.client.newCall(req).execute().use { resp ->

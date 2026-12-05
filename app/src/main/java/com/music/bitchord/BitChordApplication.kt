@@ -193,7 +193,9 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // both live in this process — one owner, one directory.
         ListeningStats.init(this)
         FirebaseReplaySync.init(this)
+        com.music.bitchord.plus.FirebaseLibrarySync.init(this)
         YtmConnectClient.start()
+        com.music.bitchord.plus.FirebaseLibrarySync.start()
         FirebaseReplaySync.syncIfDueAsync(this)
         // After AppSettings, whose switch decides whether half of it runs.
         ArtistFacts.init(this)
@@ -245,6 +247,8 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
      */
     private val coilHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(10, 5, java.util.concurrent.TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()
@@ -289,13 +293,13 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.20)
+                    .maxSizePercent(context, 0.28)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(100L * 1024 * 1024)
+                    .maxSizeBytes(250L * 1024 * 1024)
                     .build()
             }
             // Covers arriving with a hard cut read as the list flickering as

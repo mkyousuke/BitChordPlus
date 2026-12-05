@@ -43,6 +43,12 @@ import {
 import { ProEffectsSync } from "../features/ProEffectsSync.jsx";
 import { RightNowPlayingPanel } from "../features/RightNowPlayingPanel.jsx";
 import { BitChordFaithfulPlayer } from "../features/BitChordFaithfulPlayer.jsx";
+import { TitleBarHeader } from "../features/TitleBarHeader.jsx";
+import { LibrarySidebar } from "../features/LibrarySidebar.jsx";
+import { ConfirmModal } from "../features/ConfirmModal.jsx";
+import { PlayerTrackMenu } from "../features/PlayerTrackMenu.jsx";
+import { openPlayerTrackMenu, syncPlayerMediaTrack } from "./player-media-store.js";
+import { isLibraryPinned, toggleLibraryPin } from "../features/LibraryPins.js";
 import {
   MusicVideoStage,
   SpotifyCanvasVideo,
@@ -116,6 +122,8 @@ import {
   PanelRight as ProPanelRight,
   Pause as _c,
   Pencil as ProPencil,
+  Pin as BcPin,
+  PinOff as BcPinOff,
   Play as rl,
   Plus as Rc,
   Radio as Oc,
@@ -265,6 +273,63 @@ function Ga(c) {
 const nt = audioEngine,
   yf = [
     {
+      id: "spotify-noir",
+      name: "Noir Spotify",
+      blurb:
+        "Noir pur OLED avec panneaux sombres arrondis, contraste élevé et barre de lecture pleine largeur.",
+      accent: "#ffffff",
+      swatch: ["#000000", "#121212"],
+      background: {
+        mode: "solid",
+        pageBg: "solid",
+        solid: "#000000",
+        intensity: 0,
+        saturation: 1,
+        speed: 0,
+        scale: 1,
+        npDim: 0.72,
+        pageDim: 0.4,
+        reactive: 0,
+        scrim: 0.15,
+      },
+      lyrics: {
+        weight: 700,
+        size: 1.16,
+        lineGap: 0.86,
+        anchor: 0.34,
+        fill: "line",
+        activeAlpha: 0.52,
+        inactiveAlpha: 0.5,
+        pastAlpha: 0.46,
+        sungColor: "#ffffff",
+        blur: 0,
+        blurScope: "all",
+        glow: 0,
+        activeScale: 1.02,
+        lift: 0,
+        centered: !1,
+      },
+      cover: {
+        layout: "split",
+        side: "left",
+        shape: "rounded",
+        radius: 12,
+        spinSecs: 55,
+        shadow: 0.5,
+        glow: 0,
+      },
+      chrome: {
+        glass: 0.85,
+        radius: 12,
+        cardRadius: 8,
+        thumbRadius: 6,
+        sidebarAlpha: 0.96,
+        barAlpha: 1,
+        playerBar: "docked",
+        navStyle: "pill",
+      },
+    },
+    {
       id: "apple-music",
       name: "Apple Music",
       blurb:
@@ -380,7 +445,7 @@ const nt = audioEngine,
     },
     {
       id: "better-ytm",
-      name: "Better-YTM",
+      name: "BitChord+ Glow",
       blurb:
         "Paroles dynamiques, pochette lumineuse, vagues réactives intenses et accents Rouge YouTube.",
       accent: "#ff0033",
@@ -909,7 +974,7 @@ const Ya = {
   },
   Sv = {
     themeMode: "dark",
-    presetId: "apple-music",
+    presetId: "spotify-noir",
     fontChoice: "system",
     animBg: !0,
     reactiveBg: !0,
@@ -921,6 +986,7 @@ const Ya = {
     lyricsOffsetMs: 0,
     showInstrumentalDots: !0,
     faithfulBitChordPlayer: !0,
+    spotifyModernPlayer: !1,
     fullscreenCoverBlur: !0,
     appleArtistBranding: !0,
     appleBannerVideo: !0,
@@ -932,7 +998,7 @@ const Ya = {
     showStreamsAndListeners: !0,
     statsSource: "spotify",
     defaultVideoQuality: "auto",
-    uiStyleVersion: 3,
+    uiStyleVersion: 4,
     ytmCookie: "",
     ytmPageId: "",
     ytmAuthUser: "",
@@ -953,10 +1019,9 @@ const Ya = {
         const d = Wn("settings", {}),
           T = { ...Sv, ...d };
         return (
-          (d.uiStyleVersion ?? 0) < 3 &&
-            ((!d.presetId || d.presetId === "bitchord") &&
-              (T.presetId = "apple-music"),
-            (T.uiStyleVersion = 3),
+          (d.uiStyleVersion ?? 0) < 4 &&
+            ((T.presetId = "spotify-noir"),
+            (T.uiStyleVersion = 4),
             Ol("settings", T)),
           T
         );
@@ -1039,7 +1104,24 @@ const Ya = {
       [yt, Tt] = h.useState(() => Wn("recent_searches", [])),
       [Tl, ca] = h.useState(ti(j.presetId).accent),
       [nl, il] = h.useState(Ya),
-      [ol, Bt] = h.useState({ playlists: [], albums: [], history: [] }),
+      [ol, Bt] = h.useState({ playlists: [], albums: [], artists: [], history: [] }),
+      [confirmDialog, setConfirmDialog] = h.useState(null),
+      confirmResolveRef = h.useRef(null),
+      requestConfirm = h.useCallback((opts) => {
+        return new Promise((resolve) => {
+          if (confirmResolveRef.current) {
+            try { confirmResolveRef.current(!1); } catch {}
+          }
+          confirmResolveRef.current = resolve;
+          setConfirmDialog(opts || {});
+        });
+      }, []),
+      resolveConfirm = h.useCallback((ok) => {
+        const res = confirmResolveRef.current;
+        confirmResolveRef.current = null;
+        setConfirmDialog(null);
+        if (res) res(Boolean(ok));
+      }, []),
       [Yt, Ut] = h.useState(!1),
       [Wi, fl] = h.useState(!1),
       [Ct, Va] = h.useState(0),
@@ -1230,7 +1312,11 @@ const Ya = {
       activeQueue = isRemoteMirror ? mirroredQueue : _,
       activeQueueIndex = isRemoteMirror ? mirroredQueueIndex : se,
       activeCurrentTrack = isRemoteMirror ? mirroredCurrentTrack : H,
-      activePlayback = isRemoteMirror ? mirroredPlayback : ye,
+      activePlayback = isRemoteMirror ? mirroredPlayback : ye;
+      h.useEffect(() => {
+        syncPlayerMediaTrack(activeCurrentTrack?.id || "");
+      }, [activeCurrentTrack?.id]);
+      const
       activeRepeat = isRemoteMirror ? mirroredRepeat : I,
       activeShuffleOn = isRemoteMirror ? mirroredShuffle : pe,
       activeControlRef = h.useRef(null);
@@ -2836,7 +2922,7 @@ const Ya = {
           )
             return (
               il(Ya),
-              Bt({ playlists: [], albums: [], history: [] }),
+              Bt({ playlists: [], albums: [], artists: [], history: [] }),
               xt(),
               ct(),
               Q(!1),
@@ -2863,8 +2949,9 @@ const Ya = {
               const me = gt(Array.isArray(W.history) ? W.history : []);
               ((Il.current = !1), Et(me), Ht(W.historyContinuation ?? null));
               const Le = Js([], W.playlists || [], "playlists"),
-                Re = Js([], W.albums || [], "albums");
-              (Bt({ playlists: Le, albums: Re, history: me }),
+                Re = Js([], W.albums || [], "albums"),
+                Ar = Js([], W.artists || [], "artists");
+              (Bt({ playlists: Le, albums: Re, artists: Ar, history: me }),
                 Wl(W.liked, !0, J, V),
                 W.playlistsContinuation
                   ? Ma("playlists", W.playlistsContinuation, J, V)
@@ -2873,7 +2960,7 @@ const Ya = {
                   ? Ma("albums", W.albumsContinuation, J, V)
                   : fl(!1));
             } else
-              (Bt({ playlists: [], albums: [], history: [] }),
+              (Bt({ playlists: [], albums: [], artists: [], history: [] }),
                 xt(),
                 ct(),
                 Ut(!1),
@@ -2924,7 +3011,7 @@ const Ya = {
             (Xa.current = !1),
             (Mn.current = !1),
             il(Ya),
-            Bt({ playlists: [], albums: [], history: [] }),
+            Bt({ playlists: [], albums: [], artists: [], history: [] }),
             xt(),
             ct(),
             Q(!1),
@@ -2991,6 +3078,11 @@ const Ya = {
                   [],
                   (me == null ? void 0 : me.albums) || [],
                   "albums",
+                ),
+                artists: Js(
+                  [],
+                  (me == null ? void 0 : me.artists) || [],
+                  "artists",
                 ),
                 history: Le,
               }),
@@ -3160,7 +3252,7 @@ const Ya = {
           ytmProfileId: "",
         }),
           il(Ya),
-          Bt({ playlists: [], albums: [], history: [] }),
+          Bt({ playlists: [], albums: [], artists: [], history: [] }),
           xt(),
           ct(),
           Q(!1),
@@ -3192,6 +3284,11 @@ const Ya = {
         const sc = proShortcuts || DEFAULT_SHORTCUTS;
         if (matchesShortcut(T, sc.quickSearch?.combo)) {
           (T.preventDefault(), es((J) => !J));
+          return;
+        }
+        if ((T.ctrlKey || T.metaKey) && !T.altKey && String(T.key || "").toLowerCase() === "l") {
+          T.preventDefault();
+          window.dispatchEvent(new CustomEvent("bitchord:focus-search"));
           return;
         }
         if (matchesShortcut(T, sc.shortcutsHelp?.combo) || (!$ && T.key === "?")) {
@@ -3393,6 +3490,9 @@ const Ya = {
       setPlaylistModalTracks: nu,
       toastMsg: iu,
       showToast: Ue,
+      confirmDialog,
+      requestConfirm,
+      resolveConfirm,
       apiFetch: Pe,
       connectTarget,
       setConnectTarget,
@@ -3434,7 +3534,7 @@ function bt() {
   if (!c) throw new Error("useApp doit être utilisé dans AppProvider");
   return c;
 }
-const Ps = "4.0.15",
+const Ps = "4.2.1",
   R0 = ({ size: c = 16 }) =>
     i.jsxs("svg", {
       width: c,
@@ -4587,14 +4687,60 @@ const Ps = "4.0.15",
       O = menuPos ? menuPos.top : Math.max(8, Math.min((window.innerHeight || 720) - de - 8, ue)),
       menuMaxH = menuPos ? menuPos.maxHeight : Math.max(160, (window.innerHeight || 720) - 16),
       H = () => f(null);
+    const ctxPreviewThumb = se
+        ? vt($t(se.thumbs, 120))
+        : P
+          ? vt($t(P.thumbs, 120))
+          : "",
+      ctxPreviewTitle = se ? se.title : P ? P.title : "",
+      ctxPreviewSub = se
+        ? formatArtists(se.artists) || "BitChord+"
+        : P
+          ? P.subtitle || "BitChord+"
+          : "";
     return createPortal(
       i.jsxs("div", {
         ref: w,
-        className: "ctx-menu",
+        className: "ctx-menu ctx-menu--mobile-glass",
         style: { left: I, top: O, maxHeight: menuMaxH, overflowY: "auto" },
         role: "menu",
         onContextMenu: (ev) => ev.preventDefault(),
       children: [
+        ctxPreviewTitle &&
+          i.jsxs(i.Fragment, {
+            children: [
+              i.jsxs("div", {
+                className: "ctx-track-head",
+                children: [
+                  ctxPreviewThumb
+                    ? i.jsx("img", {
+                        className: "ctx-track-thumb",
+                        style: P?.round ? { borderRadius: "50%" } : void 0,
+                        src: ctxPreviewThumb,
+                        alt: "",
+                      })
+                    : i.jsx("div", {
+                        className: "ctx-track-thumb ctx-track-thumb--empty",
+                        style: P?.round ? { borderRadius: "50%" } : void 0,
+                      }),
+                  i.jsxs("div", {
+                    className: "ctx-track-meta",
+                    children: [
+                      i.jsx("div", {
+                        className: "ctx-track-title",
+                        children: ctxPreviewTitle,
+                      }),
+                      i.jsx("div", {
+                        className: "ctx-track-sub",
+                        children: ctxPreviewSub,
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+              i.jsx("div", { className: "ctx-sep" }),
+            ],
+          }),
         se &&
           i.jsxs(i.Fragment, {
             children: [
@@ -4861,6 +5007,30 @@ const Ps = "4.0.15",
                     ee(P.target)
                       ? "Retirer de la bibliothèque"
                       : "Enregistrer dans la bibliothèque",
+                  ],
+                }),
+              (P.target.kind === "album" ||
+                P.target.kind === "playlist" ||
+                P.target.kind === "artist") &&
+                i.jsxs("button", {
+                  type: "button",
+                  className: "ctx-item",
+                  onClick: () => {
+                    const res = toggleLibraryPin(P.target.kind, P.target.id);
+                    ye?.(
+                      res.pinned
+                        ? "Épinglé dans la bibliothèque"
+                        : "Désépinglé de la bibliothèque",
+                    );
+                    H();
+                  },
+                  children: [
+                    isLibraryPinned(P.target.kind, P.target.id)
+                      ? i.jsx(BcPinOff, { size: 15 })
+                      : i.jsx(BcPin, { size: 15 }),
+                    isLibraryPinned(P.target.kind, P.target.id)
+                      ? "Désépingler de la bibliothèque"
+                      : "Épingler dans la bibliothèque",
                   ],
                 }),
             ],
@@ -7004,7 +7174,7 @@ const ty = ({
                           width: 28,
                           height: 28,
                           background: showcaseOpen ? "var(--accent)" : void 0,
-                          color: showcaseOpen ? "#ffffff" : void 0,
+                          color: showcaseOpen ? "var(--accent-fg, #ffffff)" : void 0,
                         },
                         children: i.jsx(ProPanelRight, { size: 14 }),
                       }),
@@ -8237,7 +8407,9 @@ const ty = ({
         isRemoteMirror,
         connectRemoteState,
       } = bt(),
-      P = ti(ue.presetId).chrome.playerBar === "docked",
+      P =
+        ti(ue.presetId).chrome.playerBar === "docked" &&
+        !(ue.presetId === "spotify-noir" && ue.spotifyModernPlayer === !0),
       [pe, Te] = h.useState(!1),
       [de, I] = h.useState(null),
       [O, H] = h.useState(!1),
@@ -8282,7 +8454,7 @@ const ty = ({
             window.removeEventListener("pointerup", re));
         }
       );
-    });
+    }, [de]);
     const Ee = (Q) => {
         const re = Ce.current;
         if (!re) return;
@@ -8303,6 +8475,328 @@ const ty = ({
         o((Q) => (Q === "off" ? "all" : Q === "all" ? "one" : "off"));
       },
       ne = f.muted || f.volume <= 0.01 ? J0 : f.volume < 0.5 ? K0 : I0;
+    const openCoverNowPlaying = () => {
+        if (!c) return;
+        m ? S(!1) : ue.faithfulBitChordPlayer !== !1 ? ye() : S(!0);
+      },
+      coverContent = le
+        ? i.jsx("img", { src: le, alt: "" })
+        : i.jsx("div", {
+            style: {
+              width: "100%",
+              height: "100%",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "var(--text-faint)",
+            },
+            children: i.jsx(wc, { size: 15 }),
+          }),
+      playPauseGlyph = f.buffering
+        ? i.jsx(al, {
+            size: P ? 17 : 19,
+            className: "spin",
+            style: { animation: "bcSpin 0.9s linear infinite" },
+          })
+        : f.playing
+          ? i.jsx(_c, {
+              size: P ? 16 : 19,
+              fill: "currentColor",
+              strokeWidth: 0,
+            })
+          : i.jsx(rl, {
+              size: P ? 16 : 19,
+              fill: "currentColor",
+              strokeWidth: 0,
+              style: { marginLeft: 2 },
+            });
+
+    if (P) {
+      return i.jsxs("div", {
+        className: "player-strip-wrap docked",
+        children: [
+          i.jsxs("div", {
+            className: "player-capsule is-spotify-docked",
+            role: "region",
+            "aria-label": "Contrôles du lecteur",
+            onContextMenu: (Q) => {
+              if (!c) return;
+              Q.preventDefault();
+              Q.stopPropagation();
+              openPlayerTrackMenu({ x: Q.clientX, y: Q.clientY });
+            },
+            children: [
+              i.jsxs("div", {
+                className: "sp-bar-left",
+                children: [
+                  i.jsxs("div", {
+                    className: "sp-bar-cover",
+                    role: "button",
+                    tabIndex: 0,
+                    title: c ? "Ouvrir En cours de lecture" : void 0,
+                    onClick: openCoverNowPlaying,
+                    onKeyDown: (Q) => {
+                      c &&
+                        (Q.key === "Enter" || Q.key === " ") &&
+                        (Q.preventDefault(), openCoverNowPlaying());
+                    },
+                    children: [
+                      coverContent,
+                      c &&
+                        i.jsx("div", {
+                          className: "bar-cover-expand",
+                          children: i.jsx(np, { size: 16 }),
+                        }),
+                    ],
+                  }),
+                  i.jsxs("div", {
+                    className: "sp-bar-meta",
+                    children: [
+                      i.jsx("div", {
+                        className: "sp-bar-title",
+                        onClick: () => {
+                          c && (ue.faithfulBitChordPlayer !== !1 ? ye() : S(!0));
+                        },
+                        title: c == null ? void 0 : c.title,
+                        children: c ? c.title : "Aucune lecture",
+                      }),
+                      i.jsxs("div", {
+                        className: "sp-bar-sub",
+                        title: c ? formatArtists(c.artists) || "BitChord+" : undefined,
+                        children: [
+                          c
+                            ? i.jsx(li, {
+                                artists: c.artists,
+                                fallback: "BitChord+",
+                              })
+                            : "Choisissez un titre",
+                          isRemoteMirror &&
+                            i.jsxs("span", {
+                              className: "bar-remote-badge",
+                              children: [
+                                " · ",
+                                (connectRemoteState == null ? void 0 : connectRemoteState.deviceName) || "Téléphone",
+                              ],
+                            }),
+                        ],
+                      }),
+                    ],
+                  }),
+                  c &&
+                    i.jsx("button", {
+                      type: "button",
+                      className: `bar-btn${p ? " active" : ""}`,
+                      title: p ? "Retirer des Titres aimés" : "Ajouter aux Titres aimés",
+                      "aria-label": p ? "Retirer des favoris" : "Aimer ce titre",
+                      onClick: () => q(c),
+                      children: i.jsx(Dc, {
+                        size: 15,
+                        fill: p ? "#1ed760" : "none",
+                        stroke: p ? "#1ed760" : "currentColor",
+                        strokeWidth: 2,
+                      }),
+                    }),
+                ],
+              }),
+              i.jsxs("div", {
+                className: "sp-bar-center",
+                children: [
+                  i.jsxs("div", {
+                    className: "sp-bar-controls",
+                    children: [
+                      i.jsx("button", {
+                        type: "button",
+                        className: `bar-btn shuffle-toggle${D ? " is-on" : ""}`,
+                        "aria-pressed": D,
+                        title: "Mélanger la suite",
+                        "aria-label": "Mélanger la suite",
+                        disabled: !c,
+                        onClick: U,
+                        children: i.jsx(zn, { size: 15 }),
+                      }),
+                      i.jsx("button", {
+                        type: "button",
+                        className: "bar-btn",
+                        title: "Précédent",
+                        "aria-label": "Précédent",
+                        disabled: !c,
+                        onClick: B,
+                        children: i.jsx(Q0, { size: 17, fill: "currentColor", strokeWidth: 1.6 }),
+                      }),
+                      i.jsx("button", {
+                        type: "button",
+                        className: "sp-play-btn",
+                        title: f.playing ? "Pause" : "Lecture",
+                        "aria-label": f.playing ? "Pause" : "Lecture",
+                        disabled: !c,
+                        onClick: b,
+                        children: playPauseGlyph,
+                      }),
+                      i.jsx("button", {
+                        type: "button",
+                        className: "bar-btn",
+                        title: "Suivant",
+                        "aria-label": "Suivant",
+                        disabled: !c,
+                        onClick: C,
+                        children: i.jsx($0, { size: 17, fill: "currentColor", strokeWidth: 1.6 }),
+                      }),
+                      i.jsx("button", {
+                        type: "button",
+                        className: `bar-btn${y !== "off" ? " active" : ""}`,
+                        title:
+                          y === "off"
+                            ? "Répétition désactivée"
+                            : y === "all"
+                              ? "Tout répéter"
+                              : "Répéter ce titre",
+                        "aria-label": "Répéter",
+                        onClick: A,
+                        children: y === "one" ? i.jsx(V0, { size: 15 }) : i.jsx(X0, { size: 15 }),
+                      }),
+                    ],
+                  }),
+                  i.jsxs("div", {
+                    className: "sp-bar-progress",
+                    children: [
+                      i.jsx("span", { className: "sp-bar-time", children: c && oe > 0 ? Nn(X) : "0:00" }),
+                      i.jsx("div", {
+                        ref: te,
+                        className: `sp-seek-hit${de !== null ? " is-dragging" : ""}`,
+                        role: "slider",
+                        "aria-label": "Progression",
+                        "aria-valuemin": 0,
+                        "aria-valuemax": Math.round(oe),
+                        "aria-valuenow": Math.round(X),
+                        onPointerEnter: () => Te(!0),
+                        onPointerLeave: () => Te(!1),
+                        onPointerDown: (Q) => {
+                          if (!c || oe <= 0) return;
+                          Se(Q.clientX, !1);
+                        },
+                        children: i.jsx("div", {
+                          className: "sp-seek-track",
+                          children: i.jsx("div", {
+                            className: "sp-seek-fill",
+                            style: { width: `${c && oe > 0 ? (L * 100).toFixed(2) : 0}%` },
+                            children: i.jsx("div", { className: "sp-seek-knob" }),
+                          }),
+                        }),
+                      }),
+                      i.jsx("span", { className: "sp-bar-time", children: c && oe > 0 ? Nn(oe) : "0:00" }),
+                    ],
+                  }),
+                ],
+              }),
+              i.jsxs("div", {
+                className: "sp-bar-right",
+                children: [
+                  c &&
+                    i.jsx("div", {
+                      style: { padding: "0 4px", display: "inline-flex", alignItems: "center" },
+                      children: i.jsx(MiniSpectrum, { playing: f.playing, accentColor: proAccent }),
+                    }),
+                  i.jsx(MiniPlayerToolsMenu, {
+                    track: c,
+                    offlineIds: proOfflineIds,
+                    onDownloadOffline: proDownloadTrackOffline,
+                    eqOpen: proEqOpen,
+                    onToggleEq: () => setProEqOpen((v) => !v),
+                  }),
+                  i.jsx(YTMConnectButton, {}),
+                  i.jsx("button", {
+                    type: "button",
+                    className: `bar-btn${m && ee === "lyrics" ? " active" : ""}`,
+                    disabled: !c,
+                    title: "Paroles (L)",
+                    "aria-label": "Paroles",
+                    onClick: () => {
+                      m && ee === "lyrics" ? S(!1) : ye();
+                    },
+                    children: i.jsx(G0, { size: 15 }),
+                  }),
+                  i.jsx("button", {
+                    type: "button",
+                    className: `bar-btn${w ? " active" : ""}`,
+                    title: "File d’attente (Q)",
+                    "aria-label": "File d’attente",
+                    onClick: () => _(!w),
+                    children: i.jsx(Ta, { size: 15 }),
+                  }),
+                  i.jsxs("div", {
+                    className: "sp-bar-vol-wrap",
+                    onWheel: (Q) => {
+                      Q.preventDefault();
+                      const re = Q.deltaY < 0 ? 0.05 : -0.05;
+                      setPlaybackVolume(f.volume + re);
+                    },
+                    children: [
+                      i.jsx("button", {
+                        type: "button",
+                        className: "bar-btn",
+                        title: f.muted ? "Réactiver le son (M)" : "Couper le son (M)",
+                        "aria-label": f.muted ? "Réactiver le son" : "Couper le son",
+                        onClick: togglePlaybackMute,
+                        children: i.jsx(ne, { size: 16 }),
+                      }),
+                      i.jsx("div", {
+                        className: "sp-bar-vol-slider",
+                        children: i.jsx("div", {
+                          ref: Ce,
+                          className: "slim-slider",
+                          role: "slider",
+                          "aria-label": "Volume",
+                          "aria-valuemin": 0,
+                          "aria-valuemax": 100,
+                          "aria-valuenow": Math.round((f.muted ? 0 : f.volume) * 100),
+                          onPointerDown: (Q) => {
+                            Ee(Q.clientX);
+                            const re = (Y) => Ee(Y.clientX),
+                              ae = () => {
+                                (window.removeEventListener("pointermove", re),
+                                  window.removeEventListener("pointerup", ae));
+                              };
+                            (window.addEventListener("pointermove", re),
+                              window.addEventListener("pointerup", ae));
+                          },
+                          children: i.jsxs("div", {
+                            className: "slim-slider-track",
+                            children: [
+                              i.jsx("div", {
+                                className: "slim-slider-fill",
+                                style: { width: `${(f.muted ? 0 : f.volume) * 100}%` },
+                              }),
+                              i.jsx("div", {
+                                className: "slim-slider-thumb",
+                                style: { left: `${(f.muted ? 0 : f.volume) * 100}%` },
+                              }),
+                            ],
+                          }),
+                        }),
+                      }),
+                    ],
+                  }),
+                  i.jsx("button", {
+                    type: "button",
+                    className: `bar-btn${m ? " active" : ""}`,
+                    disabled: !c,
+                    title: "Plein écran (F)",
+                    "aria-label": "Plein écran",
+                    onClick: () => c && S(!m),
+                    children: i.jsx(Op, { size: 15 }),
+                  }),
+                ],
+              }),
+            ],
+          }),
+          i.jsx("style", {
+            children:
+              "@keyframes bcSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }",
+          }),
+        ],
+      });
+    }
+
     return i.jsxs("div", {
       className: `player-strip-wrap${P ? " docked" : ""}`,
       children: [
@@ -8310,6 +8804,12 @@ const ty = ({
           className: "player-capsule",
           role: "region",
           "aria-label": "Contrôles du lecteur",
+          onContextMenu: (Q) => {
+            if (!c) return;
+            Q.preventDefault();
+            Q.stopPropagation();
+            openPlayerTrackMenu({ x: Q.clientX, y: Q.clientY });
+          },
           children: [
             i.jsxs("div", {
               className: "bar-transport",
@@ -9123,453 +9623,7 @@ const ty = ({
         display: "block",
       },
     }),
-  Gv = () => {
-    const {
-        route: c,
-        go: f,
-        back: y,
-        forward: o,
-        canBack: b,
-        canForward: C,
-        sidebarCollapsed: B,
-        setSidebarCollapsed: U,
-        settings: D,
-        likedTracks: j,
-        likedMeta: q,
-        likedSyncing: m,
-        localPlaylists: S,
-        ytmLibrary: ee,
-        openTarget: ye,
-        setPlaylistModalTracks: w,
-        accountProfile: _,
-      } = bt(),
-      se = `style-${ti(D.presetId).chrome.navStyle}`,
-      activeAppIcon = D?.appIcon || "default";
-    h.useEffect(() => {
-      if (typeof document === "undefined") return;
-      const lnk = document.querySelector('link[rel="icon"]');
-      if (lnk) lnk.setAttribute("href", `/icons/${activeAppIcon}.png`);
-    }, [activeAppIcon]);
-    const P = (te) =>
-        te === "home"
-          ? c.page === "home"
-          : te === "explore"
-            ? c.page === "explore" || c.page === "mood"
-            : te === "search"
-              ? c.page === "search"
-              : te === "library"
-                ? c.page === "library"
-                : te === "downloads"
-                  ? c.page === "downloads"
-                  : te === "stats"
-                    ? c.page === "stats"
-                    : te === "settings"
-                      ? c.page === "settings"
-                      : !1,
-      pe = (te) => {
-        ye({ kind: "playlist", id: te });
-      },
-      Te = c.page === "playlist" ? c.id.replace(/^VL/, "") : "",
-      de =
-        c.page === "playlist" && (Te === "LM" || Te === "FEmusic_liked_videos"),
-      I = _.signedIn ? vt($t(q.thumbs, 120)) : "",
-      O = q.count ?? j.length,
-      H = (_.signedIn && q.title) || "Titres aimés",
-      ie = _.signedIn
-        ? m && j.length === 0
-          ? "Synchronisation…"
-          : `${O} ${O <= 1 ? "titre" : "titres"}`
-        : "Connexion requise",
-      ve = ee.playlists.filter((te) => {
-        if (te.target.kind !== "playlist") return !0;
-        const Ce = te.target.id.replace(/^VL/, "");
-        return Ce !== "LM" && Ce !== "FEmusic_liked_videos";
-      }),
-      { folders: sbFolders } = usePlaylistFolders();
-    const sbAssignedPlaylistIds = h.useMemo(
-      () =>
-        new Set(
-          sbFolders.flatMap((fld) =>
-            (fld.playlistIds || []).map(normalizePlaylistId).filter(Boolean),
-          ),
-        ),
-      [sbFolders],
-    );
-    const sbUngroupedLocal = S.filter(
-        (te) => !sbAssignedPlaylistIds.has(normalizePlaylistId(te.id)),
-      ),
-      sbUngroupedYtm = ve.filter(
-        (te) => !sbAssignedPlaylistIds.has(normalizePlaylistId(te.target?.id)),
-      );
-    const sbAllPlaylistsMap = h.useMemo(() => {
-      const map = new Map();
-      for (const loc of S) {
-        var th;
-        map.set(normalizePlaylistId(loc.id), {
-          id: loc.id,
-          title: loc.title,
-          subtitle: `${loc.tracks.length} ${loc.tracks.length <= 1 ? "titre" : "titres"}`,
-          thumb:
-            (th = loc.tracks[0]) != null && th.thumbs
-              ? vt($t(loc.tracks[0].thumbs, 120))
-              : "",
-        });
-      }
-      for (const ypl of ve) {
-        if (ypl.target.kind !== "playlist") continue;
-        const pid = normalizePlaylistId(ypl.target.id);
-        if (!map.has(pid)) {
-          map.set(pid, {
-            id: ypl.target.id,
-            title: ypl.title,
-            subtitle: ypl.subtitle || "YouTube Music",
-            thumb: vt($t(ypl.thumbs, 120)),
-          });
-        }
-      }
-      return map;
-    }, [S, ve]);
-    const { t: tr } = useI18n();
-    return i.jsxs("aside", {
-      className: `sidebar${B ? " collapsed" : ""}`,
-      "aria-label": "Navigation principale",
-      children: [
-        i.jsxs("div", {
-          className: "sidebar-top",
-          children: [
-            i.jsxs("div", {
-              className: "sidebar-brand",
-              role: "button",
-              tabIndex: 0,
-              title: "BitChord+ — Accueil",
-              onClick: () => f({ page: "home", moodParams: null }),
-              onKeyDown: (te) => {
-                (te.key === "Enter" || te.key === " ") &&
-                  (te.preventDefault(), f({ page: "home", moodParams: null }));
-              },
-              children: [
-                i.jsx(Yv, { size: 26, iconId: activeAppIcon }),
-                i.jsx("span", {
-                  className: "sidebar-brand-label",
-                  children: "BitChord+",
-                }),
-              ],
-            }),
-            i.jsxs("div", {
-              className: "sidebar-controls",
-              children: [
-                i.jsx("button", {
-                  type: "button",
-                  className: "icon-circle-btn",
-                  disabled: !b,
-                  onClick: y,
-                  title: "Précédent",
-                  "aria-label": "Précédent",
-                  children: i.jsx(Ec, { size: 16 }),
-                }),
-                i.jsx("button", {
-                  type: "button",
-                  className: "icon-circle-btn",
-                  disabled: !C,
-                  onClick: o,
-                  title: "Suivant",
-                  "aria-label": "Suivant",
-                  children: i.jsx(tu, { size: 16 }),
-                }),
-                i.jsx("button", {
-                  type: "button",
-                  className: "icon-circle-btn",
-                  onClick: () => U(!B),
-                  title: B
-                    ? "Déplier la barre latérale"
-                    : "Réduire la barre latérale",
-                  "aria-label": B
-                    ? "Déplier la barre latérale"
-                    : "Réduire la barre latérale",
-                  children: B
-                    ? i.jsx(Xp, { size: 15 })
-                    : i.jsx(Gp, { size: 15 }),
-                }),
-              ],
-            }),
-          ],
-        }),
-        i.jsxs("nav", {
-          className: "sidebar-nav",
-          children: [
-            i.jsxs("button", {
-              type: "button",
-              className: `nav-item ${se}${P("search") ? " active" : ""}`,
-              title: tr("nav_search"),
-              onClick: () =>
-                f({
-                  page: "search",
-                  query: c.page === "search" ? c.query : "",
-                }),
-              children: [
-                i.jsx(Pn, { size: 19, strokeWidth: P("search") ? 2.4 : 1.9 }),
-                i.jsx("span", {
-                  className: "nav-label",
-                  children: tr("nav_search"),
-                }),
-              ],
-            }),
-            i.jsxs("button", {
-              type: "button",
-              className: `nav-item ${se}${P("home") ? " active" : ""}`,
-              title: tr("nav_home"),
-              onClick: () => f({ page: "home", moodParams: null }),
-              children: [
-                i.jsx(Sp, { size: 19, strokeWidth: P("home") ? 2.4 : 1.9 }),
-                i.jsx("span", { className: "nav-label", children: tr("nav_home") }),
-              ],
-            }),
-            i.jsxs("button", {
-              type: "button",
-              className: `nav-item ${se}${P("explore") ? " active" : ""}`,
-              title: tr("nav_explore"),
-              onClick: () => f({ page: "explore" }),
-              children: [
-                i.jsx(fp, { size: 19, strokeWidth: P("explore") ? 2.4 : 1.9 }),
-                i.jsx("span", { className: "nav-label", children: tr("nav_explore") }),
-              ],
-            }),
-            i.jsxs("button", {
-              type: "button",
-              className: `nav-item ${se}${P("library") ? " active" : ""}`,
-              title: tr("nav_library"),
-              onClick: () => f({ page: "library", tab: "playlists" }),
-              children: [
-                i.jsx(zp, { size: 19, strokeWidth: P("library") ? 2.4 : 1.9 }),
-                i.jsx("span", {
-                  className: "nav-label",
-                  children: tr("nav_library"),
-                }),
-              ],
-            }),
-            i.jsxs("button", {
-              type: "button",
-              className: `nav-item ${se}${P("stats") ? " active" : ""}`,
-              title: tr("nav_stats"),
-              onClick: () => f({ page: "stats" }),
-              children: [
-                i.jsx(ProBarChart3, { size: 19, strokeWidth: P("stats") ? 2.4 : 1.9 }),
-                i.jsx("span", {
-                  className: "nav-label",
-                  children: tr("nav_stats"),
-                }),
-              ],
-            }),
-            i.jsxs("button", {
-              type: "button",
-              className: `nav-item ${se}${P("downloads") ? " active" : ""}`,
-              title: tr("nav_downloads"),
-              onClick: () => f({ page: "downloads" }),
-              children: [
-                i.jsx(ProHardDrive, { size: 19, strokeWidth: P("downloads") ? 2.4 : 1.9 }),
-                i.jsx("span", {
-                  className: "nav-label",
-                  children: tr("nav_downloads"),
-                }),
-              ],
-            }),
-          ],
-        }),
-        i.jsx("div", { className: "sidebar-sep" }),
-        i.jsxs("div", {
-          className: "sidebar-section-head",
-          children: [
-            i.jsx("span", { children: "Playlists" }),
-            i.jsx("button", {
-              type: "button",
-              className: "icon-circle-btn",
-              title: "Nouvelle playlist",
-              "aria-label": "Nouvelle playlist",
-              onClick: () => w([]),
-              children: i.jsx(Rc, { size: 15 }),
-            }),
-          ],
-        }),
-        i.jsxs("div", {
-          className: "sidebar-playlists bc-scroll",
-          children: [
-            sbFolders.map((fld) => {
-              const items = fld.playlistIds
-                .map((pid) => sbAllPlaylistsMap.get(normalizePlaylistId(pid)))
-                .filter(Boolean);
-              return i.jsx(
-                SidebarFolderGroup,
-                {
-                  folder: fld,
-                  playlistsInFolder: items,
-                  activePage: c,
-                  onSelectPlaylist: pe,
-                },
-                fld.id,
-              );
-            }),
-            i.jsxs("button", {
-              type: "button",
-              className: `sidebar-pl-row${de ? " active" : ""}`,
-              title: H,
-              onClick: () => pe("LM"),
-              children: [
-                I
-                  ? i.jsx("img", {
-                      className: "sidebar-pl-thumb",
-                      src: I,
-                      alt: "",
-                    })
-                  : i.jsx("div", {
-                      className: "sidebar-pl-thumb",
-                      style: {
-                        background:
-                          "linear-gradient(135deg, #ff0033 0%, #7c183c 100%)",
-                        color: "#ffffff",
-                      },
-                      children: i.jsx(Sf, {
-                        size: 16,
-                        fill: "#ffffff",
-                        strokeWidth: 0,
-                      }),
-                    }),
-                i.jsxs("div", {
-                  className: "sidebar-pl-meta",
-                  children: [
-                    i.jsx("div", {
-                      className: "sidebar-pl-title",
-                      children: H,
-                    }),
-                    i.jsx("div", { className: "sidebar-pl-sub", children: ie }),
-                  ],
-                }),
-              ],
-            }),
-            sbUngroupedLocal.map((te) => {
-              var oe;
-              const Ce =
-                  (oe = te.tracks[0]) != null && oe.thumbs
-                    ? vt($t(te.tracks[0].thumbs, 120))
-                    : "",
-                G = c.page === "playlist" && c.id === te.id;
-              return i.jsxs(
-                "button",
-                {
-                  type: "button",
-                  className: `sidebar-pl-row${G ? " active" : ""}`,
-                  title: te.title,
-                  onClick: () => pe(te.id),
-                  children: [
-                    Ce
-                      ? i.jsx("img", {
-                          className: "sidebar-pl-thumb",
-                          src: Ce,
-                          alt: "",
-                        })
-                      : i.jsx("div", {
-                          className: "sidebar-pl-thumb",
-                          style: { color: "var(--text-faint)" },
-                          children: i.jsx(Ta, { size: 16 }),
-                        }),
-                    i.jsxs("div", {
-                      className: "sidebar-pl-meta",
-                      children: [
-                        i.jsx("div", {
-                          className: "sidebar-pl-title",
-                          children: te.title,
-                        }),
-                        i.jsxs("div", {
-                          className: "sidebar-pl-sub",
-                          children: [
-                            te.tracks.length,
-                            " ",
-                            te.tracks.length <= 1 ? "titre" : "titres",
-                          ],
-                        }),
-                      ],
-                    }),
-                  ],
-                },
-                te.id,
-              );
-            }),
-            sbUngroupedYtm.map((te, Ce) => {
-              const G = te.target.kind === "playlist" ? te.target.id : "",
-                oe = vt($t(te.thumbs, 120)),
-                L = c.page === "playlist" && c.id === G;
-              return i.jsxs(
-                "button",
-                {
-                  type: "button",
-                  className: `sidebar-pl-row${L ? " active" : ""}`,
-                  title: te.title,
-                  onClick: () => G && pe(G),
-                  children: [
-                    oe
-                      ? i.jsx("img", {
-                          className: "sidebar-pl-thumb",
-                          src: oe,
-                          alt: "",
-                        })
-                      : i.jsx("div", {
-                          className: "sidebar-pl-thumb",
-                          style: { color: "var(--text-faint)" },
-                          children: i.jsx(Ta, { size: 16 }),
-                        }),
-                    i.jsxs("div", {
-                      className: "sidebar-pl-meta",
-                      children: [
-                        i.jsx("div", {
-                          className: "sidebar-pl-title",
-                          children: te.title,
-                        }),
-                        i.jsx("div", {
-                          className: "sidebar-pl-sub",
-                          children: te.subtitle || "YouTube Music",
-                        }),
-                      ],
-                    }),
-                  ],
-                },
-                `ytm-${G}-${Ce}`,
-              );
-            }),
-          ],
-        }),
-        i.jsx("div", {
-          style: {
-            paddingTop: 8,
-            borderTop: "1px solid rgba(var(--glass-rgb), 0.06)",
-          },
-          children: i.jsxs("button", {
-            type: "button",
-            className: `nav-item ${se}${P("settings") ? " active" : ""}`,
-            title: tr("nav_settings"),
-            onClick: () => f({ page: "settings" }),
-            children: [
-              _.signedIn && _.avatar
-                ? i.jsx("img", {
-                    src: vt(_.avatar),
-                    alt: "",
-                    style: {
-                      width: 20,
-                      height: 20,
-                      borderRadius: "50%",
-                      objectFit: "cover",
-                      flexShrink: 0,
-                    },
-                  })
-                : i.jsx(lv, {
-                    size: 19,
-                    strokeWidth: P("settings") ? 2.4 : 1.9,
-                  }),
-              i.jsx("span", { className: "nav-label", children: tr("nav_settings") }),
-            ],
-          }),
-        }),
-      ],
-    });
-  },
+  Gv = LibrarySidebar,
   Vv = () => {
     const { toastMsg: c } = bt();
     return c
@@ -9642,7 +9696,7 @@ const ty = ({
         ),
       ),
     }),
-  vf = ({ card: c, topRightOverlay }) => {
+  vf = h.memo(({ card: c, topRightOverlay }) => {
     const {
         openTarget: f,
         playCollection: y,
@@ -9771,16 +9825,52 @@ const ty = ({
         }),
       ],
     });
-  },
-  ua = ({ title: c, strapline: f, strapThumb: y, cards: o }) => {
-    const b = h.useRef(null);
+  }),
+  ua = ({ title: c, strapline: f, strapThumb: y, cards: o, onTitleClick, moreLabel = "Tout afficher" }) => {
+    const b = h.useRef(null),
+      [visibleCount, setVisibleCount] = h.useState(5),
+      [startIndex, setStartIndex] = h.useState(0);
+    h.useEffect(() => {
+      const el = b.current;
+      if (!el) return;
+      const GAP = 18,
+        MIN_CARD = 166;
+      let raf = 0;
+      const update = () => {
+        const w = el.clientWidth || 0;
+        if (w <= 0) return;
+        const count = Math.max(2, Math.floor((w + GAP) / (MIN_CARD + GAP)));
+        setVisibleCount((prev) => (prev === count ? prev : count));
+      };
+      update();
+      const ro =
+        typeof ResizeObserver < "u"
+          ? new ResizeObserver(() => {
+              raf && window.cancelAnimationFrame(raf);
+              raf = window.requestAnimationFrame(update);
+            })
+          : null;
+      ro?.observe(el);
+      return () => {
+        raf && window.cancelAnimationFrame(raf);
+        ro?.disconnect();
+      };
+    }, [o?.length]);
+    h.useEffect(() => {
+      const maxStart = Math.max(0, (o?.length || 0) - visibleCount);
+      setStartIndex((prev) => Math.max(0, Math.min(maxStart, prev)));
+    }, [visibleCount, o?.length]);
     if (!o || o.length === 0) return null;
-    const C = (B) => {
-      const U = b.current;
-      if (!U) return;
-      const D = Math.max(360, Math.floor(U.clientWidth * 0.72));
-      U.scrollBy({ left: B * D, behavior: "smooth" });
-    };
+    const maxStart = Math.max(0, o.length - visibleCount),
+      safeStart = Math.max(0, Math.min(maxStart, startIndex)),
+      visibleCards = o.slice(safeStart, safeStart + visibleCount),
+      hasOverflow = o.length > visibleCount,
+      step = (dir) => {
+        setStartIndex((prev) => {
+          const next = prev + dir * Math.max(1, visibleCount - 1);
+          return Math.max(0, Math.min(maxStart, next));
+        });
+      };
     return i.jsxs("section", {
       className: "shelf",
       children: [
@@ -9812,38 +9902,77 @@ const ty = ({
                   children: [
                     f &&
                       i.jsx("div", { className: "shelf-strap", children: f }),
-                    i.jsx("h2", { className: "shelf-title", children: c }),
+                    i.jsxs("h2", {
+                      className: `shelf-title${onTitleClick ? " is-clickable" : ""}`,
+                      role: onTitleClick ? "button" : void 0,
+                      tabIndex: onTitleClick ? 0 : void 0,
+                      onClick: onTitleClick || void 0,
+                      onKeyDown: onTitleClick
+                        ? (ev) => {
+                            if (ev.key === "Enter" || ev.key === " ") {
+                              ev.preventDefault();
+                              onTitleClick();
+                            }
+                          }
+                        : void 0,
+                      children: [
+                        c,
+                        onTitleClick && i.jsx(tu, { size: 17, style: { opacity: 0.72 } }),
+                      ],
+                    }),
                   ],
                 }),
               ],
             }),
-            o.length > 2 &&
+            (hasOverflow || onTitleClick) &&
               i.jsxs("div", {
                 className: "shelf-nav",
                 children: [
-                  i.jsx("button", {
-                    type: "button",
-                    className: "shelf-arrow",
-                    "aria-label": `Faire défiler ${c} vers la gauche`,
-                    onClick: () => C(-1),
-                    children: i.jsx(Ec, { size: 17 }),
-                  }),
-                  i.jsx("button", {
-                    type: "button",
-                    className: "shelf-arrow",
-                    "aria-label": `Faire défiler ${c} vers la droite`,
-                    onClick: () => C(1),
-                    children: i.jsx(tu, { size: 17 }),
-                  }),
+                  onTitleClick &&
+                    i.jsx("button", {
+                      type: "button",
+                      className: "pill",
+                      style: { height: 30, padding: "0 12px", fontSize: 12.5, marginRight: 4 },
+                      onClick: onTitleClick,
+                      children: moreLabel,
+                    }),
+                  hasOverflow &&
+                    i.jsxs(i.Fragment, {
+                      children: [
+                        i.jsx("button", {
+                          type: "button",
+                          className: "shelf-arrow",
+                          disabled: safeStart <= 0,
+                          "aria-label": `Faire défiler ${c} vers la gauche`,
+                          onClick: () => step(-1),
+                          children: i.jsx(Ec, { size: 17 }),
+                        }),
+                        i.jsx("button", {
+                          type: "button",
+                          className: "shelf-arrow",
+                          disabled: safeStart >= maxStart,
+                          "aria-label": `Faire défiler ${c} vers la droite`,
+                          onClick: () => step(1),
+                          children: i.jsx(tu, { size: 17 }),
+                        }),
+                      ],
+                    }),
                 ],
               }),
           ],
         }),
         i.jsx("div", {
           ref: b,
-          className: "bc-hscroll",
-          children: o.map((B, U) =>
-            i.jsx(vf, { card: B }, `${B.target.kind}-${B.title}-${U}`),
+          className: "shelf-grid",
+          style: {
+            gridTemplateColumns: `repeat(${visibleCount}, minmax(0, 1fr))`,
+          },
+          children: visibleCards.map((B, U) =>
+            i.jsx(
+              vf,
+              { card: B },
+              `${B.target?.kind || "c"}-${B.target?.id || B.title}-${safeStart + U}`,
+            ),
           ),
         }),
       ],
@@ -10060,10 +10189,11 @@ const ty = ({
       [spotifyListeners, setSpotifyListeners] = h.useState(null),
       [spotifyTopCounts, setSpotifyTopCounts] = h.useState({}),
       [releaseYears, setReleaseYears] = h.useState({}),
+      [releaseCatalog, setReleaseCatalog] = h.useState(null),
       [avatarLightbox, setAvatarLightbox] = h.useState(!1),
       statsSource = (artSettings == null ? void 0 : artSettings.statsSource) || "spotify",
       ee = h.useCallback(async () => {
-        (D(!0), q(null), S(!1));
+        (D(!0), q(null), S(!1), setReleaseCatalog(null));
         try {
           const _ = await f(`/api/artist/${encodeURIComponent(c)}`);
           B(_);
@@ -10222,6 +10352,81 @@ const ty = ({
         ],
       });
     if (!C) return null;
+    const openAllReleases = async (kind, title, fallbackCards, moreEp) => {
+      const baseItems = Array.isArray(fallbackCards) ? fallbackCards : [];
+      setReleaseCatalog({
+        kind,
+        title,
+        loading: Boolean(moreEp?.browseId),
+        items: baseItems,
+      });
+      if (!moreEp?.browseId) return;
+      try {
+        const qs = new URLSearchParams({
+          browseId: moreEp.browseId,
+          kind,
+          artistName: C.name || "",
+          artistId: c || "",
+        });
+        if (moreEp.params) qs.set("params", moreEp.params);
+        const data = await f(`/api/artist-releases?${qs.toString()}`);
+        const fetched = Array.isArray(data?.items) ? data.items : [];
+        setReleaseCatalog((prev) =>
+          prev && prev.kind === kind
+            ? { ...prev, loading: false, items: fetched.length > 0 ? fetched : prev.items }
+            : prev,
+        );
+      } catch {
+        setReleaseCatalog((prev) =>
+          prev && prev.kind === kind ? { ...prev, loading: false } : prev,
+        );
+      }
+    };
+    if (releaseCatalog) {
+      const catalogCards = formatArtistReleaseCards(releaseCatalog.items) || [];
+      return i.jsxs("div", {
+        className: "page-enter artist-page-v4",
+        children: [
+          i.jsxs("div", {
+            className: "shelf-header",
+            style: { marginBottom: 18, alignItems: "center" },
+            children: [
+              i.jsxs("div", {
+                style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" },
+                children: [
+                  i.jsxs("button", {
+                    type: "button",
+                    className: "pill",
+                    onClick: () => setReleaseCatalog(null),
+                    children: [i.jsx(Ec, { size: 15 }), "Retour à ", C.name],
+                  }),
+                  i.jsx("h1", {
+                    className: "page-title",
+                    style: { margin: 0, fontSize: 24 },
+                    children: `${releaseCatalog.title} (${catalogCards.length})`,
+                  }),
+                ],
+              }),
+              releaseCatalog.loading &&
+                i.jsx("span", {
+                  style: { fontSize: 13, color: "var(--text-dim)" },
+                  children: "Chargement complet…",
+                }),
+            ],
+          }),
+          i.jsx("div", {
+            className: "card-grid",
+            children: catalogCards.map((item, idx) =>
+              i.jsx(
+                vf,
+                { card: item },
+                `rel-${releaseCatalog.kind}-${item.target?.id || item.title}-${idx}`,
+              ),
+            ),
+          }),
+        ],
+      });
+    }
     const ytBanner = vt($t(C.banner, 1200)),
       appleBanner = !appleBannerErr && (appleArt == null ? void 0 : appleArt.bannerUrl) ? vt(appleArt.bannerUrl) : "",
       ye = appleBanner || ytBanner,
@@ -10439,8 +10644,16 @@ const ty = ({
               ),
             ],
           }),
-        i.jsx(ua, { title: "Albums", cards: formatArtistReleaseCards(C.albums) }),
-        i.jsx(ua, { title: "Singles et EP", cards: formatArtistReleaseCards(C.singles) }),
+        i.jsx(ua, {
+          title: "Albums",
+          cards: formatArtistReleaseCards(C.albums),
+          onTitleClick: () => openAllReleases("album", "Albums", C.albums, C.albumsMore),
+        }),
+        i.jsx(ua, {
+          title: "Singles et EP",
+          cards: formatArtistReleaseCards(C.singles),
+          onTitleClick: () => openAllReleases("single", "Singles et EP", C.singles, C.singlesMore),
+        }),
         i.jsx(ua, { title: "Playlists associées", cards: C.playlists }),
         i.jsx(ua, { title: "Les fans aiment aussi", cards: C.similar }),
         C.description &&
@@ -10492,6 +10705,7 @@ const ty = ({
         toggleSaveCard: de,
         isCardSaved: I,
         showToast: O,
+        requestConfirm,
         downloadTrackOffline: proDownloadTrackOffline,
         refreshOfflineList: proRefreshOfflineList,
       } = bt(),
@@ -10715,23 +10929,25 @@ const ty = ({
             : null
           : H;
       }, [A, c, ne, U, D, b.signedIn, b.name, H]),
-      be = h.useMemo(() => {
+      fullSortedTracks = h.useMemo(() => {
         if (!Y) return [];
+        return sortAndFilterPlaylistTracks(Y.tracks || [], proSortBy, proDedupe);
+      }, [Y, proSortBy, proDedupe]),
+      be = h.useMemo(() => {
+        if (!fullSortedTracks.length) return [];
         const he = De.trim().toLowerCase();
-        const filtered = he
-          ? Y.tracks.filter((xe) => {
-              var we;
-              return (
-                xe.title.toLowerCase().includes(he) ||
-                xe.artists.some((yt) => yt.name.toLowerCase().includes(he)) ||
-                (((we = xe.album) == null ? void 0 : we.name) || "")
-                  .toLowerCase()
-                  .includes(he)
-              );
-            })
-          : Y.tracks;
-        return sortAndFilterPlaylistTracks(filtered, proSortBy, proDedupe);
-      }, [Y, De, proSortBy, proDedupe]);
+        if (!he) return fullSortedTracks;
+        return fullSortedTracks.filter((xe) => {
+          var we;
+          return (
+            xe.title.toLowerCase().includes(he) ||
+            xe.artists.some((yt) => yt.name.toLowerCase().includes(he)) ||
+            (((we = xe.album) == null ? void 0 : we.name) || "")
+              .toLowerCase()
+              .includes(he)
+          );
+        });
+      }, [fullSortedTracks, De]);
     h.useEffect(() => {
       spotifyFetchedIdsRef.current.clear();
       spotifyAlbumFetchedRef.current = "";
@@ -11268,12 +11484,26 @@ const ty = ({
                         "aria-label": "Supprimer la playlist",
                         onClick: async () => {
                           if (c.startsWith("local:")) {
-                            if (window.confirm(`Supprimer la playlist locale « ${Y.title} » ?`)) {
+                            const ok = await requestConfirm({
+                              title: "Supprimer la playlist ?",
+                              message: `Supprimer la playlist locale « ${Y.title} » ?`,
+                              confirmLabel: "Supprimer",
+                              cancelLabel: "Annuler",
+                              danger: !0,
+                            });
+                            if (ok) {
                               (ye(c), w());
                             }
                             return;
                           }
-                          if (!window.confirm(`Supprimer définitivement la playlist « ${Y.title} » sur YouTube Music ?`)) {
+                          const okRemote = await requestConfirm({
+                            title: "Supprimer la playlist ?",
+                            message: `Supprimer définitivement la playlist « ${Y.title} » sur YouTube Music ?`,
+                            confirmLabel: "Supprimer",
+                            cancelLabel: "Annuler",
+                            danger: !0,
+                          });
+                          if (!okRemote) {
                             return;
                           }
                           try {
@@ -11289,6 +11519,15 @@ const ty = ({
                         },
                         children: i.jsx(Uc, { size: 16 }),
                       }),
+                    !Y.isAlbum &&
+                      fullSortedTracks.length > 0 &&
+                      i.jsx(PlaylistToolbar, {
+                        tracks: fullSortedTracks,
+                        sortBy: proSortBy,
+                        setSortBy: setProSortBy,
+                        dedupe: proDedupe,
+                        setDedupe: setProDedupe,
+                      }),
                   ],
                 }),
               ],
@@ -11298,16 +11537,16 @@ const ty = ({
         Se &&
           i.jsxs("div", {
             className: "search-input-box",
-            style: { maxWidth: 420, marginTop: 18, height: 38 },
+            style: { maxWidth: 420, marginTop: 18, height: 40 },
             children: [
-              i.jsx(Pn, { size: 15, style: { color: "var(--text-dim)" } }),
+              i.jsx(Pn, { size: 16, style: { color: "var(--text-dim)" } }),
               i.jsx("input", {
                 type: "text",
                 placeholder: "Filtrer les titres ou artistes…",
                 value: De,
                 autoFocus: !0,
                 onChange: (he) => He(he.target.value),
-                style: { fontSize: 13.5 },
+                style: { fontSize: 14.5 },
               }),
               De &&
                 i.jsx("button", {
@@ -11318,15 +11557,6 @@ const ty = ({
                   children: i.jsx(ni, { size: 14 }),
                 }),
             ],
-          }),
-        !Y.isAlbum &&
-          i.jsx(PlaylistToolbar, {
-            title: Y.title,
-            tracks: be,
-            sortBy: proSortBy,
-            setSortBy: setProSortBy,
-            dedupe: proDedupe,
-            setDedupe: setProDedupe,
           }),
         i.jsx("div", {
           style: { marginTop: 18 },
@@ -11360,7 +11590,15 @@ const ty = ({
                       showAlbum: !Y.isAlbum,
                       showPlays: B?.showStreamsAndListeners !== !1,
                       playlistContextId: !Y.isAlbum && !A ? c : void 0,
-                      onPlay: () => _(be, xe, De.trim() ? void 0 : Ul),
+                      onPlay: () => {
+                        const targetIdx = fullSortedTracks.findIndex(
+                          (trItem) =>
+                            trItem === he ||
+                            (trItem.id === he.id &&
+                              (!he.setVideoId || trItem.setVideoId === he.setVideoId)),
+                        );
+                        _(fullSortedTracks, targetIdx >= 0 ? targetIdx : xe, Ul);
+                      },
                     },
                     `${he.id}-${xe}`,
                   ),
@@ -13177,95 +13415,9 @@ const ty = ({
     return i.jsxs("div", {
       className: "page-enter search-page-centered",
       children: [
-        i.jsx("h1", { className: "page-title", children: "Rechercher" }),
-        i.jsxs("div", {
-          className: "search-bar-wrap",
-          children: [
-            i.jsxs("div", {
-              className: "search-input-box",
-              onClick: () => {
-                var G;
-                return (G = I.current) == null ? void 0 : G.focus();
-              },
-              children: [
-                i.jsx(Pn, {
-                  size: 17,
-                  style: { color: "var(--text-dim)", flexShrink: 0 },
-                }),
-                i.jsx("input", {
-                  ref: I,
-                  value: m,
-                  placeholder:
-                    "Rechercher des titres, albums, artistes, podcasts",
-                  onFocus: () => ye(!0),
-                  onBlur: () => setTimeout(() => ye(!1), 160),
-                  onChange: (G) => {
-                    (S(G.target.value), ye(!0));
-                  },
-                  onKeyDown: (G) => {
-                    if (G.key === "ArrowDown" && w.length > 0)
-                      (G.preventDefault(),
-                        se((oe) => (oe + 1 >= w.length ? -1 : oe + 1)));
-                    else if (G.key === "ArrowUp" && w.length > 0)
-                      (G.preventDefault(),
-                        se((oe) => (oe <= 0 ? w.length - 1 : oe - 1)));
-                    else if (G.key === "Enter") {
-                      G.preventDefault();
-                      const oe = ue >= 0 && w[ue] ? w[ue].text : m;
-                      H(oe);
-                    } else G.key === "Escape" && ye(!1);
-                  },
-                }),
-                m &&
-                  i.jsx("button", {
-                    type: "button",
-                    className: "icon-circle-btn",
-                    "aria-label": "Effacer la recherche",
-                    onClick: (G) => {
-                      var oe;
-                      (G.stopPropagation(),
-                        S(""),
-                        _([]),
-                        y({ page: "search", query: "" }),
-                        (oe = I.current) == null || oe.focus());
-                    },
-                    children: i.jsx(ni, { size: 15 }),
-                  }),
-              ],
-            }),
-            ee &&
-              w.length > 0 &&
-              i.jsx("div", {
-                className: "suggestions-menu",
-                children: w.slice(0, 7).map((G, oe) =>
-                  i.jsxs(
-                    "button",
-                    {
-                      type: "button",
-                      className: `suggestion-row${oe === ue ? " sel" : ""}`,
-                      onMouseDown: (L) => {
-                        (L.preventDefault(), H(G.text));
-                      },
-                      children: [
-                        G.isHistory
-                          ? i.jsx(jf, { size: 15 })
-                          : i.jsx(Pn, { size: 15 }),
-                        i.jsx("span", {
-                          style: {
-                            flex: 1,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          },
-                          children: G.text,
-                        }),
-                      ],
-                    },
-                    `${G.text}-${oe}`,
-                  ),
-                ),
-              }),
-          ],
+        i.jsx("h1", {
+          className: "page-title",
+          children: c.trim() ? `Résultats pour « ${c.trim()} »` : "Rechercher",
         }),
         c.trim()
           ? Te
@@ -13919,7 +14071,7 @@ const Fv = ({ size: c = 16 }) =>
                                           className: "profile-badge",
                                           style: {
                                             background: "var(--accent)",
-                                            color: "#ffffff",
+                                            color: "var(--accent-fg, #ffffff)",
                                           },
                                           children: [
                                             i.jsx(of, {
@@ -14232,6 +14384,30 @@ const Fv = ({ size: c = 16 }) =>
                       faithfulBitChordPlayer:
                         c.faithfulBitChordPlayer === !1,
                     }),
+                }),
+              ],
+            }),
+            i.jsxs("div", {
+              className: "settings-row",
+              children: [
+                i.jsxs("div", {
+                  children: [
+                    i.jsx("div", {
+                      style: { fontSize: 14.5, fontWeight: 600 },
+                      children: "Lecteur moderne flottant (Noir Spotify)",
+                    }),
+                    i.jsx("div", {
+                      style: { fontSize: 12.5, color: "var(--text-faint)" },
+                      children:
+                        "Active la capsule flottante BitChord à la place de la barre inférieure Spotify lorsque le thème Noir Spotify est sélectionné",
+                    }),
+                  ],
+                }),
+                i.jsx(Fs, {
+                  label: "Lecteur moderne flottant (Noir Spotify)",
+                  on: c.spotifyModernPlayer === !0,
+                  onToggle: () =>
+                    f({ spotifyModernPlayer: c.spotifyModernPlayer !== !0 }),
                 }),
               ],
             }),
@@ -14784,9 +14960,10 @@ const Fv = ({ size: c = 16 }) =>
           fallback: null,
           children: i.jsx(IntegrationsPanel, {}),
         }),
-        ((S == null ? void 0 : S.setupAvailable) ||
-          (S == null ? void 0 : S.available) ||
-          (S == null ? void 0 : S.exeAvailable)) &&
+        !(typeof window < "u" && window.__BITCHORD_WIN_HOST__) &&
+          ((S == null ? void 0 : S.setupAvailable) ||
+            (S == null ? void 0 : S.available) ||
+            (S == null ? void 0 : S.exeAvailable)) &&
           i.jsxs("div", {
             className: "settings-group",
             children: [
@@ -14818,7 +14995,7 @@ const Fv = ({ size: c = 16 }) =>
                 children: [
                   "Téléchargez la dernière version v",
                   Ps,
-                  " de YouTube Music — BitChord avec synchronisation réelle des titres aimés et de l’historique d’écoute, gestion complète des chaînes de marque et installateur Windows avec raccourcis Bureau / Menu Démarrer et désinstalleur.",
+                  " de BitChord+ avec synchronisation réelle des titres aimés et de l’historique d’écoute, gestion complète des chaînes de marque et installateur Windows avec raccourcis Bureau / Menu Démarrer et désinstalleur.",
                 ],
               }),
               i.jsxs("div", {
@@ -14949,29 +15126,104 @@ const Fv = ({ size: c = 16 }) =>
         accentColor: b,
         isLightMode: C,
         npOpen: B,
-        accountProfile: U,
-        openAccountModal: D,
+        queueOpen,
+        sidebarCollapsed,
+        setSidebarCollapsed,
+        confirmDialog,
+        resolveConfirm,
         creditsTrack,
         setCreditsTrack,
-      } = bt(),
-      [j, q] = Ji.useState(null);
+      } = bt();
     Ji.useEffect(() => {
-      let _ = !0;
-      return (
-        fetch("/api/release/info")
-          .then((ue) => (ue.ok ? ue.json() : null))
-          .then((ue) => {
-            _ &&
-              ue &&
-              (ue.setupAvailable || ue.available || ue.exeAvailable) &&
-              q(ue);
-          })
-          .catch(() => {}),
-        () => {
-          _ = !1;
-        }
+      if (typeof document === "undefined") return;
+      const activeAppIcon = (o == null ? void 0 : o.appIcon) || "default";
+      const lnk = document.querySelector('link[rel="icon"]');
+      if (lnk) lnk.setAttribute("href", `/icons/${activeAppIcon}.png`);
+    }, [o == null ? void 0 : o.appIcon]);
+    const sidebarWidthRef = Ji.useRef(
+        Math.max(210, Math.min(460, Number(Wn("sidebar_w", 280)) || 280)),
+      ),
+      rightWidthRef = Ji.useRef(
+        Math.max(280, Math.min(480, Number(Wn("queue_w", 372)) || 372)),
       );
+    Ji.useEffect(() => {
+      const root = document.documentElement;
+      root.style.setProperty("--sidebar-w", `${sidebarWidthRef.current}px`);
+      root.style.setProperty("--right-panel-w", `${rightWidthRef.current}px`);
     }, []);
+    const startPaneResize = Ji.useCallback(
+      (side, ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        const startX = ev.clientX,
+          startW =
+            side === "left"
+              ? sidebarCollapsed
+                ? 80
+                : sidebarWidthRef.current
+              : rightWidthRef.current;
+        let rafId = 0,
+          pendingW = startW;
+        document.body.classList.add("is-resizing-pane");
+        const applyW = (nextW) => {
+          pendingW = nextW;
+          if (rafId) return;
+          rafId = window.requestAnimationFrame(() => {
+            rafId = 0;
+            if (side === "left") {
+              if (pendingW < 145) {
+                setSidebarCollapsed(!0);
+              } else {
+                sidebarCollapsed && setSidebarCollapsed(!1);
+                const clamped = Math.max(210, Math.min(460, Math.round(pendingW)));
+                sidebarWidthRef.current = clamped;
+                document.documentElement.style.setProperty("--sidebar-w", `${clamped}px`);
+              }
+            } else {
+              const clamped = Math.max(280, Math.min(480, Math.round(pendingW)));
+              rightWidthRef.current = clamped;
+              document.documentElement.style.setProperty("--right-panel-w", `${clamped}px`);
+            }
+          });
+        };
+        const onMove = (mv) => {
+          const dx = mv.clientX - startX;
+          applyW(side === "left" ? startW + dx : startW - dx);
+        };
+        const onUp = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          document.body.classList.remove("is-resizing-pane");
+          rafId && window.cancelAnimationFrame(rafId);
+          Ol("sidebar_w", sidebarWidthRef.current);
+          Ol("queue_w", rightWidthRef.current);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      },
+      [sidebarCollapsed, setSidebarCollapsed],
+    );
+    const resetPaneWidth = Ji.useCallback((side) => {
+      if (side === "left") {
+        setSidebarCollapsed(!1);
+        sidebarWidthRef.current = 280;
+        document.documentElement.style.setProperty("--sidebar-w", "280px");
+        Ol("sidebar_w", 280);
+      } else {
+        rightWidthRef.current = 372;
+        document.documentElement.style.setProperty("--right-panel-w", "372px");
+        Ol("queue_w", 372);
+      }
+    }, [setSidebarCollapsed]);
+    const isDockedBar =
+      ti(o.presetId).chrome.playerBar === "docked" &&
+      !(o.presetId === "spotify-noir" && o.spotifyModernPlayer === !0);
+    Ji.useEffect(() => {
+      if (typeof document === "undefined") return;
+      document.documentElement.dataset.preset = o.presetId || "spotify-noir";
+    }, [o.presetId]);
     const S = ti(o.presetId).background,
       ee =
         S.pageBg === "same"
@@ -15017,7 +15269,7 @@ const Fv = ({ size: c = 16 }) =>
         }
       };
     return i.jsxs("div", {
-      className: "app-shell",
+      className: `app-shell${isDockedBar ? " has-docked-bar" : ""}`,
       children: [
         i.jsx("div", {
           className: "app-bg-layer",
@@ -15039,70 +15291,49 @@ const Fv = ({ size: c = 16 }) =>
             lightMode: C,
           }),
         }),
+        i.jsx(TitleBarHeader, { version: Ps }),
         i.jsxs("div", {
           className: "app-main-wrap",
           children: [
             i.jsx(Gv, {}),
+            i.jsx("div", {
+              className: "pane-resizer pane-resizer--left",
+              role: "separator",
+              "aria-orientation": "vertical",
+              title: "Redimensionner la bibliothèque (double-clic pour réinitialiser)",
+              onPointerDown: (ev) => startPaneResize("left", ev),
+              onDoubleClick: () => resetPaneWidth("left"),
+            }),
             i.jsxs("div", {
               className: "app-content-col",
               children: [
-                ((j == null ? void 0 : j.setupAvailable) ||
-                  (j == null ? void 0 : j.available) ||
-                  (j == null ? void 0 : j.exeAvailable)) &&
-                  i.jsx("div", {
-                    className: "account-top-wrap",
-                    children: i.jsxs("a", {
-                      href: j.setupAvailable
-                        ? "/api/release/download?target=setup"
-                        : j.available
-                          ? "/api/release/download"
-                          : "/api/release/download?target=exe",
-                      download: j.setupAvailable
-                        ? j.setupFilename
-                        : j.available
-                          ? j.zipFilename
-                          : j.exeFilename,
-                      target: "_blank",
-                      rel: "noopener",
-                      className: "account-pill",
-                      style: {
-                        paddingLeft: 12,
-                        paddingRight: 13,
-                        cursor: "pointer",
-                        textDecoration: "none",
-                      },
-                      title: j.setupAvailable
-                        ? "Télécharger l’installateur Windows (YT-Music-BitChord-Setup.exe)"
-                        : j.available
-                          ? "Télécharger YT-Music-BitChord-Windows-macOS.zip (Windows + macOS)"
-                          : "Télécharger YT-Music-BitChord.exe (Windows)",
-                      children: [
-                        i.jsx(Ws, { size: 14, style: { flexShrink: 0 } }),
-                        i.jsx("span", {
-                          children: j.setupAvailable
-                            ? "Installateur Windows (.exe)"
-                            : j.available
-                              ? "Télécharger (.zip)"
-                              : "Télécharger (.exe)",
-                        }),
-                      ],
-                    }),
-                  }),
                 i.jsx("main", {
                   className: "page-scroll bc-scroll",
                   children: i.jsx(h.Suspense, { fallback: null, children: w() }),
                 }),
-                i.jsx(Lv, {}),
+                !isDockedBar && i.jsx(Lv, {}),
               ],
             }),
+            queueOpen &&
+              i.jsx("div", {
+                className: "pane-resizer pane-resizer--right",
+                role: "separator",
+                "aria-orientation": "vertical",
+                title: "Redimensionner la file d’attente (double-clic pour réinitialiser)",
+                onPointerDown: (ev) => startPaneResize("right", ev),
+                onDoubleClick: () => resetPaneWidth("right"),
+              }),
             i.jsx(Dv, {}),
           ],
         }),
+        isDockedBar && i.jsx(Lv, {}),
         i.jsx(qv, {}),
         i.jsx(Cv, {}),
         i.jsx(Bv, {}),
         i.jsx(Hv, {}),
         i.jsx(Tv, {}),
+        i.jsx(PlayerTrackMenu, {}),
+        i.jsx(ConfirmModal, { dialog: confirmDialog, onResolve: resolveConfirm }),
         i.jsxs(h.Suspense, {
           fallback: null,
           children: [

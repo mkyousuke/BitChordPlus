@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const EXE = path.join(ROOT, "build-exe", "YT-Music-BitChord.exe");
+const EXE = path.join(ROOT, "build-exe", "BitChordPlus.exe");
 const PORT = 5199;
 const BASE = `http://127.0.0.1:${PORT}`;
 

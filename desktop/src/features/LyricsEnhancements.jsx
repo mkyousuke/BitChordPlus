@@ -130,7 +130,7 @@ function LyricCardModal({ open, onClose, track, lines, accentColor, showToast })
       // Watermark
       ctx.fillStyle = "rgba(255, 255, 255, 0.52)";
       ctx.font = "600 15px 'Inter', system-ui, sans-serif";
-      ctx.fillText("YouTube Music — BitChord Pro", 84, h - 76);
+      ctx.fillText("BitChord+", 84, h - 76);
     };
 
     draw(null);

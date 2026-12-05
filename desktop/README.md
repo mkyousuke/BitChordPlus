@@ -1,14 +1,14 @@
-# YouTube Music — BitChord Pro Desktop (Windows & macOS)
+# BitChord+ Desktop (Windows & macOS)
 
 Standalone desktop client (React + Vite + local Node.js backend + WebView2 / WKWebView) for YouTube Music, built as the companion to **BitChord+ Mobile**.
 
 ## Key Features
 
-- **Liquid Glass Player & Faithful BitChord Mode**: High-resolution artwork, Apple Music animated covers, fullscreen Spotify Canvas, optional cover edge blur toggle, and seamless Audio / Official Video switching.
+- **Spotify Noir OLED & Liquid Glass**: Default Spotify Noir OLED theme (`#000000` canvas, optional floating modern player bar), Faithful BitChord fullscreen player, Apple Music animated covers & artist avatars, fullscreen Spotify Canvas, optional cover edge blur toggle, and seamless Audio / Official Video switching.
 - **Pro Audio Engine**: 10-band EQ + preamp, Bass Boost, Reverb, Crossfade, `-14 LUFS` loudness normalization, SponsorBlock, audio-only preference, `WEB_REMIX` (`yt_ejs`) stream deciphering for explicit/age-restricted tracks, and persistent volume.
 - **Lyrics & Track Credits**: Word-synced and auto-scrolling unsynced lyrics, built-in translation, and Liquid Glass credits modal (performers, writers, release date, label, ISRC).
-- **Library, Playlists & Folders**: Custom playlist folders, sorting/deduplication, full right-click context menu, YouTube Music playlist management.
-- **BitChord+ Connect & Cloud Replay**: Real-time multi-device playback handoff (PC/Mac ↔ Mobile) + Firebase Realtime Database Replay stats sync.
+- **Library, Pinning, Folders & Discographies**: Pinning items to the top of your library, custom playlist folders, sorting/deduplication, strict Library-only recents, clickable full artist discographies, full right-click context menu, and YouTube Music playlist management.
+- **BitChord+ Connect & Cloud Sync**: Real-time multi-device playback handoff (PC/Mac ↔ Mobile) + bidirectional Firebase Realtime Database Library Sync & Replay stats sync.
 
 ## Installation & Development
 

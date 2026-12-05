@@ -68,7 +68,7 @@ export function generateYtmConnectRoomCode() {
   for (let i = 0; i < 4; i += 1) {
     code += ROOM_CODE_ALPHABET.charAt(Math.floor(Math.random() * ROOM_CODE_ALPHABET.length));
   }
-  return `YTM-${code}`;
+  return `BCP-${code}`;
 }
 
 function getCanonicalDeviceId() {
@@ -279,6 +279,7 @@ export function YTMConnectButton() {
   const lastPublishedPosRef = useRef(0);
   const lastQueueOffsetRef = useRef(0);
   const lastLocalSelectAtRef = useRef(0);
+  const phoneHandoffGraceRef = useRef({ until: 0, videoId: "", autoPlay: false });
   const lastPhonePingSeenRef = useRef({ ping: 0, localAt: 0 });
   const lastFollowedPhoneSigRef = useRef("");
   const activeConfigRef = useRef(config);
@@ -294,7 +295,7 @@ export function YTMConnectButton() {
     }
   }, []);
 
-  // Build Firebase state payload matching YTM Connect mobile app protocol
+  // Build Firebase state payload matching BitChord+ Connect mobile app protocol
   const buildPlayerState = useCallback(() => {
     const ctx = appRef.current;
     const snap = audioEngine.getSnapshot();
@@ -552,11 +553,25 @@ export function YTMConnectButton() {
     async (cmdData) => {
       if (!cmdData || typeof cmdData !== "object" || !cmdData.action) return;
       const ctx = appRef.current;
-      lastLocalSelectAtRef.current = Date.now();
-      if (ctx.connectTarget === "phone") {
-        ctx.setConnectTarget?.("local");
-      }
       const action = String(cmdData.action || "").toUpperCase();
+      if (action === "PAUSE") {
+        // Phone paused this PC (e.g. unified Connect handoff to phone): allow PC to mirror phone immediately.
+        lastLocalSelectAtRef.current = 0;
+      } else if (
+        action === "PLAY" ||
+        action === "TOGGLE_PLAY" ||
+        action === "PLAY_TRACK" ||
+        action === "PLAY_QUEUE" ||
+        action === "NEXT" ||
+        action === "PREV" ||
+        action === "SEEK" ||
+        action === "JUMP_TO"
+      ) {
+        lastLocalSelectAtRef.current = Date.now();
+        if (ctx.connectTarget === "phone") {
+          ctx.setConnectTarget?.("local");
+        }
+      }
       const payload =
         cmdData.payload && typeof cmdData.payload === "object" ? cmdData.payload : cmdData;
       const resolveQueueIdx = (relRaw, absRaw, vidRaw) => {
@@ -948,9 +963,6 @@ export function YTMConnectButton() {
     : "0";
   useEffect(() => {
     if (!config.enabled) return;
-    if (localPlayVal?.playing && appRef.current?.connectTarget !== "phone") {
-      lastLocalSelectAtRef.current = Date.now();
-    }
     pushStateNow(true);
   }, [
     config.enabled,
@@ -1157,6 +1169,16 @@ export function YTMConnectButton() {
       phoneState &&
       (phoneState.videoId || (Array.isArray(phoneState.queue) && phoneState.queue.length > 0))
     ) {
+      const grace = phoneHandoffGraceRef.current;
+      const inGrace = Date.now() < grace.until && grace.autoPlay;
+      if (inGrace) {
+        if (phoneState.isPlaying) {
+          grace.until = 0;
+        } else {
+          // Keep optimistic playing mirror while the phone loads and buffers the handoff queue
+          return;
+        }
+      }
       appRef.current?.setConnectRemoteState?.({
         state: phoneState,
         deviceName: phoneInfo?.name || "Téléphone BitChord+",
@@ -1179,9 +1201,11 @@ export function YTMConnectButton() {
     if (!phoneState.isPlaying || phoneState.activeDevice === "pc") return;
     if (serverClockCalibrated && Math.abs(getServerNow() - updatedAt) > 35000) return;
     if (!config.autoConnect && appRef.current?.connectTarget !== "phone") return;
-    if (Date.now() - lastLocalSelectAtRef.current < 4500) return;
 
     const isPlayingLocally = Boolean(audioEngine.getSnapshot().playing);
+    if (lastLocalSelectAtRef.current > 0 && Date.now() - lastLocalSelectAtRef.current < (isPlayingLocally ? 4500 : 2000)) {
+      return;
+    }
     if (isPlayingLocally) {
       if (!hadPreviousSig || !changed) return;
       pauseLocalAudioEngine();
@@ -1241,6 +1265,11 @@ export function YTMConnectButton() {
         const { queue: sliced, queueIndex: relIdx } = serializeQueueForConnect(list, clamped);
         const sel = sliced[relIdx] || sliced[0];
         if (sel) {
+          phoneHandoffGraceRef.current = {
+            until: Date.now() + 7000,
+            videoId: String(sel.id || ""),
+            autoPlay: true,
+          };
           appRef.current?.setConnectRemoteState?.({
             deviceName: phoneInfo?.name || "Téléphone BitChord+",
             state: {
@@ -1316,6 +1345,11 @@ export function YTMConnectButton() {
         idx = 0;
       }
     }
+    phoneHandoffGraceRef.current = {
+      until: Date.now() + 7000,
+      videoId: String(st.videoId || ""),
+      autoPlay: Boolean(autoPlay),
+    };
     appRef.current?.setConnectRemoteState?.({
       deviceName: phoneInfo?.name || "Téléphone BitChord+",
       state: {
@@ -1938,7 +1972,7 @@ export function ConnectSessionsSettings() {
               value={draftRoomCode}
               maxLength={24}
               spellCheck={false}
-              placeholder="YTM-XXXX"
+              placeholder="BCP-XXXX"
               onChange={(e) => setDraftRoomCode(e.target.value.toUpperCase())}
             />
             <button

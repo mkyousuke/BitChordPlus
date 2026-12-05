@@ -239,6 +239,9 @@ object ListeningStats {
             bucket.days[day] = (bucket.days[day] ?: 0L) + playedMs
             dirty = true
         }
+        if (countsAsPlay) {
+            com.music.bitchord.plus.FirebaseLibrarySync.recordRecentPlay(song, now)
+        }
     }
 
     /**

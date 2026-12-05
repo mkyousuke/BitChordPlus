@@ -1,6 +1,12 @@
 import { useEffect, useRef } from "react";
 import { audioEngine } from "../core/audio-pro.js";
 import { useApp } from "../core/app-context.js";
+import {
+  pushRecentPlay,
+  stampLibraryPlayRecency,
+  startFirebaseLibrarySync,
+  stopFirebaseLibrarySync,
+} from "./FirebaseLibrarySync.js";
 
 export function ProEffectsSync() {
   const {
@@ -19,6 +25,7 @@ export function ProEffectsSync() {
     lyricsSources,
     selectedLyricsIdx,
     setActiveLyricText,
+    route,
   } = useApp();
 
   // Only count truly LOCAL playback on this computer for Replay & Last.fm (never phone mirror!)
@@ -54,6 +61,11 @@ export function ProEffectsSync() {
       root.style.setProperty("--accent", effective);
     }
   }, [customTheme, accentColor]);
+
+  useEffect(() => {
+    startFirebaseLibrarySync();
+    return () => stopFirebaseLibrarySync();
+  }, []);
 
   // 2a. Track change: prefetch next, Last.fm Now Playing, Stats flush
   useEffect(() => {
@@ -108,6 +120,11 @@ export function ProEffectsSync() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ track: trackedTrack }),
     }).catch(() => {});
+
+    // Real-time Firebase library recency & recent plays sync (ONLY on playback, never on page visit)
+    const activePl = route?.page === "playlist" ? route.id : "";
+    stampLibraryPlayRecency(trackedTrack, activePl);
+    pushRecentPlay(trackedTrack, activePl);
   }, [trackedTrack?.id]);
 
   // 2b. SponsorBlock fetch (isolated from listening session metrics)

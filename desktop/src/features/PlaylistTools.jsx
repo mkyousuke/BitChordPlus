@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import { Download, FileUp, ListFilter, LoaderCircle, Sparkles, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowDownUp, Check, ChevronDown, CopyCheck, Download, FileUp, LoaderCircle, Sparkles, Upload, X } from "lucide-react";
 import { useApp } from "../core/app-context.js";
 
 export function sortAndFilterPlaylistTracks(tracks, sortBy, dedupe) {
@@ -32,43 +33,112 @@ export function sortAndFilterPlaylistTracks(tracks, sortBy, dedupe) {
   return out;
 }
 
+const PLAYLIST_SORT_OPTIONS = [
+  { id: "default", label: "Ordre d’origine" },
+  { id: "title", label: "Titre (A–Z)" },
+  { id: "artist", label: "Artiste (A–Z)" },
+  { id: "duration_asc", label: "Durée (croissante)" },
+  { id: "duration_desc", label: "Durée (décroissante)" },
+];
+
 export function PlaylistToolbar({
   tracks,
   sortBy,
   setSortBy,
   dedupe,
   setDedupe,
-  onDownloadAll,
 }) {
+  const [sortOpen, setSortOpen] = useState(false);
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!sortOpen) return;
+    const onDown = (e) => {
+      if (btnRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return;
+      setSortOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setSortOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [sortOpen]);
+
   if (!tracks || tracks.length === 0) return null;
+
+  const activeOpt = PLAYLIST_SORT_OPTIONS.find((o) => o.id === sortBy) || PLAYLIST_SORT_OPTIONS[0];
+  const rect = btnRef.current?.getBoundingClientRect();
 
   return (
     <div className="pro-playlist-toolbar">
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--text-dim)" }}>
-        <ListFilter size={14} />
-        Tri :
-      </span>
-      <select
-        className="pro-select"
-        value={sortBy}
-        onChange={(e) => setSortBy(e.target.value)}
+      <button
+        ref={btnRef}
+        type="button"
+        className={`pro-pl-sort-trigger${sortOpen || sortBy !== "default" ? " active" : ""}`}
         aria-label="Trier les pistes"
+        aria-expanded={sortOpen}
+        onClick={() => setSortOpen((v) => !v)}
       >
-        <option value="default">Ordre d’origine</option>
-        <option value="title">Titre (A–Z)</option>
-        <option value="artist">Artiste (A–Z)</option>
-        <option value="duration_asc">Durée (croissante)</option>
-        <option value="duration_desc">Durée (décroissante)</option>
-      </select>
+        <ArrowDownUp size={14} />
+        <span>{activeOpt.label}</span>
+        <ChevronDown size={13} />
+      </button>
 
       <button
         type="button"
-        className={`chip${dedupe ? " active" : ""}`}
+        className={`pro-pl-dedupe-btn${dedupe ? " active" : ""}`}
         onClick={() => setDedupe((v) => !v)}
         title="Masquer les doublons éventuels"
       >
-        Sans doublons
+        <CopyCheck size={14} />
+        <span>Sans doublons</span>
       </button>
+
+      {sortOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="ctx-menu ctx-menu--mobile-glass"
+            role="menu"
+            style={{
+              position: "fixed",
+              left: Math.max(10, Math.min((window.innerWidth || 1280) - 230, (rect?.right ?? 260) - 216)),
+              top: (rect?.bottom ?? 180) + 6,
+              width: 218,
+            }}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <div className="ctx-section-caption">Trier par</div>
+            {PLAYLIST_SORT_OPTIONS.map((opt) => {
+              const isAct = opt.id === sortBy;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className="ctx-item"
+                  style={{
+                    justifyContent: "space-between",
+                    color: isAct ? "var(--accent)" : undefined,
+                    fontWeight: isAct ? 600 : 500,
+                  }}
+                  onClick={() => {
+                    setSortBy(opt.id);
+                    setSortOpen(false);
+                  }}
+                >
+                  <span>{opt.label}</span>
+                  {isAct && <Check size={14} />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -138,7 +208,7 @@ export function ImportPlaylistModal() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             title,
-            description: "Importée via YouTube Music — BitChord Pro",
+            description: "Importée via BitChord+",
             privacyStatus: "PRIVATE",
             videoIds: matched.map((t) => t.id),
           }),
@@ -153,7 +223,7 @@ export function ImportPlaylistModal() {
       } catch {}
     }
 
-    const created = createLocalPlaylist(title, "Importée dans BitChord Pro", matched);
+    const created = createLocalPlaylist(title, "Importée dans BitChord+", matched);
     showToast(`Playlist locale « ${title} » créée (${matched.length} titres)`);
     setImportOpen(false);
     if (created?.id) openTarget?.({ kind: "playlist", id: created.id });
@@ -307,7 +377,7 @@ export function ImportPlaylistModal() {
                 {busy ? (
                   <>
                     <LoaderCircle size={15} style={{ animation: "bcSpin 1s linear infinite" }} />
-                    Correspondance YTM…
+                    Correspondance…
                   </>
                 ) : (
                   <>

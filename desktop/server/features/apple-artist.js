@@ -794,6 +794,37 @@ function createAppleArtistService(core) {
     }
   });
 
+  app.post("/api/apple-artists/avatars", async (req, res) => {
+    try {
+      const rawList = Array.isArray(req.body?.artists) ? req.body.artists : [];
+      const items = rawList
+        .map((a) => ({
+          id: String(a?.id || "").trim(),
+          name: String(a?.name || "").trim(),
+        }))
+        .filter((a) => a.id && a.name)
+        .slice(0, 24);
+      if (items.length === 0) return res.json({ avatars: {} });
+
+      const avatars = {};
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < items.length) {
+          const item = items[cursor++];
+          try {
+            const info = await resolveAppleArtist(item.name);
+            const url = info?.found ? info.avatarUrl || info.bannerUrl || "" : "";
+            if (url) avatars[item.id] = url;
+          } catch {}
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, items.length) }, () => worker()));
+      return res.json({ avatars });
+    } catch {
+      return res.json({ avatars: {} });
+    }
+  });
+
   app.get("/api/release-date", async (req, res) => {
     try {
       const album = String(req.query.album || req.query.title || "").trim();

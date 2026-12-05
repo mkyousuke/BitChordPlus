@@ -446,11 +446,13 @@ export function useTrackVideo(track, { active = true, autoPlayVideos = true } = 
     const nextOn = !isVideoMode;
     if (nextOn) {
       manualAudioOverrideRef.current = "";
-      setSharedVideoModeTrackId(trackKey);
-      await audioEngine.switchActiveMediaId(videoId, {
+      const ok = await audioEngine.switchActiveMediaId(videoId, {
         preservePosition: true,
         expectedDurationSec: durationSec || track?.duration || 0,
       });
+      if (ok !== false) {
+        setSharedVideoModeTrackId(trackKey);
+      }
     } else {
       manualAudioOverrideRef.current = trackKey;
       setSharedVideoModeTrackId("");
@@ -675,11 +677,30 @@ export function MusicVideoStage({
   }, []);
 
   useEffect(() => {
+    document.body.classList.toggle("bfp-video-fs-active", Boolean(videoFs));
     if (!videoFs) {
       setFsHudVisible(false);
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
     }
+    return () => {
+      document.body.classList.remove("bfp-video-fs-active");
+    };
   }, [videoFs]);
+
+  const exitVideoFullscreen = async () => {
+    setVideoFs(false);
+    setFsHudVisible(false);
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } catch {}
+    }
+    try {
+      window.chrome?.webview?.postMessage(JSON.stringify({ type: "window:fullscreen-exit" }));
+    } catch {}
+  };
 
   useEffect(() => {
     const onFsChange = () => {
@@ -691,7 +712,9 @@ export function MusicVideoStage({
       }
     };
     const onKey = (e) => {
-      if (e.key === "Escape") setVideoFs(false);
+      if (e.key === "Escape" && videoFs) {
+        exitVideoFullscreen();
+      }
     };
     document.addEventListener("fullscreenchange", onFsChange);
     document.addEventListener("webkitfullscreenchange", onFsChange);
@@ -701,28 +724,32 @@ export function MusicVideoStage({
       document.removeEventListener("webkitfullscreenchange", onFsChange);
       window.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [videoFs]);
 
   const toggleVideoFullscreen = async (e) => {
     if (e?.stopPropagation) e.stopPropagation();
     const el = stageRef.current;
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     if (videoFs || (el && fsEl === el)) {
-      setVideoFs(false);
-      setFsHudVisible(false);
-      if (fsEl) {
-        try {
-          if (document.exitFullscreen) await document.exitFullscreen();
-          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-        } catch {}
-      }
+      await exitVideoFullscreen();
     } else {
       setVideoFs(true);
       revealFsHud(true);
+      let entered = false;
       if (el) {
         try {
-          if (el.requestFullscreen) await el.requestFullscreen();
-          else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+          if (el.requestFullscreen) {
+            await el.requestFullscreen();
+            entered = true;
+          } else if (el.webkitRequestFullscreen) {
+            el.webkitRequestFullscreen();
+            entered = true;
+          }
+        } catch {}
+      }
+      if (!entered) {
+        try {
+          window.chrome?.webview?.postMessage(JSON.stringify({ type: "window:fullscreen-enter" }));
         } catch {}
       }
     }
@@ -792,30 +819,51 @@ export function MusicVideoStage({
     const syncOnce = () => {
       const el = videoRef.current;
       if (!el || el.readyState < 1) return;
-      const targetSec = audioEngine.getSmoothTimeSec();
-      const rate = Number(audioEngine.getProSettings()?.playbackRate || 1);
-      if (Math.abs((el.playbackRate || 1) - rate) > 0.02) {
-        try {
-          el.playbackRate = rate;
-        } catch {}
+      const shouldPlay = Boolean(playing && !audioEngine.buffering);
+      if (!shouldPlay) {
+        if (!el.paused) {
+          try {
+            el.pause();
+          } catch {}
+        }
+        return;
       }
-      if (Math.abs((el.currentTime || 0) - targetSec) > 0.34) {
+
+      const targetSec = audioEngine.getSmoothTimeSec();
+      const baseRate = Number(audioEngine.getProSettings()?.playbackRate || 1);
+      const drift = targetSec - (el.currentTime || 0);
+      const absDrift = Math.abs(drift);
+
+      if (absDrift > 0.22) {
         try {
           el.currentTime = targetSec;
+          if (Math.abs((el.playbackRate || 1) - baseRate) > 0.01) {
+            el.playbackRate = baseRate;
+          }
+        } catch {}
+      } else if (absDrift > 0.045) {
+        // Gentle playback-rate chase eliminates perceptible lip-sync drift without seek stutter.
+        const adjRate = baseRate * (1 + Math.max(-0.08, Math.min(0.08, drift * 0.45)));
+        if (Math.abs((el.playbackRate || 1) - adjRate) > 0.008) {
+          try {
+            el.playbackRate = adjRate;
+          } catch {}
+        }
+      } else if (Math.abs((el.playbackRate || 1) - baseRate) > 0.008) {
+        try {
+          el.playbackRate = baseRate;
         } catch {}
       }
-      if (playing && el.paused) {
+
+      if (el.paused) {
         el.play().catch(() => {});
-      } else if (!playing && !el.paused) {
-        try {
-          el.pause();
-        } catch {}
       }
     };
+    syncOnce();
     const id = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       syncOnce();
-    }, 300);
+    }, 120);
     return () => window.clearInterval(id);
   }, [visible, streamSrc, playing, loadedSrc]);
 
@@ -886,7 +934,7 @@ export function MusicVideoStage({
         muted
         playsInline
         autoPlay
-        preload="metadata"
+        preload="auto"
         onLoadedMetadata={(e) => {
           const el = e.currentTarget;
           try {
@@ -898,13 +946,22 @@ export function MusicVideoStage({
           const el = e.currentTarget;
           try {
             const target = audioEngine.getSmoothTimeSec();
-            if (Math.abs((el.currentTime || 0) - target) > 0.3) {
+            if (Math.abs((el.currentTime || 0) - target) > 0.08) {
               el.currentTime = target;
             }
           } catch {}
           setLoadedSrc(streamSrc);
           onReady?.();
           emitFrameSample();
+        }}
+        onCanPlay={(e) => {
+          const el = e.currentTarget;
+          try {
+            const target = audioEngine.getSmoothTimeSec();
+            if (Math.abs((el.currentTime || 0) - target) > 0.08) {
+              el.currentTime = target;
+            }
+          } catch {}
         }}
         onError={() => {
           onError?.();

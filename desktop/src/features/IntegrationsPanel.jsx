@@ -411,7 +411,7 @@ export function IntegrationsPanel() {
             </span>
           </div>
           <div style={{ fontSize: 12.5, color: "var(--text-faint)", marginTop: 4 }}>
-            Affiche « Écoute sur YouTube Music — BitChord » avec pochette et progression sur votre profil Discord.
+            Affiche « Écoute sur BitChord+ » avec pochette et progression sur votre profil Discord.
           </div>
           {rpc.enabled && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>

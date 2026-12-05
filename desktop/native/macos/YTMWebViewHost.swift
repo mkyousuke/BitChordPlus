@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func setupMenuBar() {
         let mainMenu = NSMenu()
-        let appName = appArgs["title"] ?? "YouTube Music — BitChord"
+        let appName = appArgs["title"] ?? "BitChord+"
 
         // App menu
         let appMenuItem = NSMenuItem()
@@ -162,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             backing: .buffered,
             defer: false
         )
-        window.title = appArgs["title"] ?? "YouTube Music — BitChord"
+        window.title = appArgs["title"] ?? "BitChord+"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -230,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
               <polygon points="8,5 8,19 20,12"/>
             </svg>
           </div>
-          <div class="title">YouTube Music — BitChord</div>
+          <div class="title">BitChord+</div>
           <div class="sub">Démarrage du moteur audio…</div>
         </body>
         </html>
@@ -435,7 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func showFatalAlert(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "YouTube Music — BitChord"
+        alert.messageText = "BitChord+"
         alert.informativeText = message
         alert.alertStyle = .critical
         alert.addButton(withTitle: "Quitter")

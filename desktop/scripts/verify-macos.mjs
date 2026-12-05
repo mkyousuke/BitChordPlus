@@ -10,7 +10,7 @@ const ROOT = path.resolve(__dirname, "..");
 const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version || "4.0.14";
 const VERIFY_ALL = process.argv.includes("--all");
 const ARCHES = VERIFY_ALL ? ["arm64", "x64"] : ["arm64"];
-const APP_BUNDLE_NAME = "YouTube Music — BitChord.app";
+const APP_BUNDLE_NAME = "BitChord+.app";
 const BUILD_MAC_DIR = path.join(ROOT, "build-macos");
 const ICNS_PATH = path.join(ROOT, "native", "macos", "AppIcon.icns");
 const SWIFT_SRC = path.join(ROOT, "native", "macos", "YTMWebViewHost.swift");
@@ -66,10 +66,10 @@ function verifyPlists() {
 import plistlib, sys
 with open(sys.argv[1], "rb") as f:
     p = plistlib.load(f)
-assert p["CFBundleExecutable"] == "YT-Music-BitChord"
+assert p["CFBundleExecutable"] == "BitChordPlus"
 assert p["CFBundleShortVersionString"] == "${APP_VERSION}"
 assert p["CFBundleIconFile"] == "AppIcon"
-assert p["CFBundleIdentifier"] == "com.bitchord.ytmusic"
+assert p["CFBundleIdentifier"] == "com.bitchord.plus"
 assert p["NSAppTransportSecurity"]["NSAllowsLocalNetworking"] is True
 `;
     execFileSync("python", ["-c", pyCheck, plistPath], { stdio: "pipe" });
@@ -81,8 +81,8 @@ function verifyBashScriptsLfAndBalance() {
   const scripts = [path.join(ROOT, "scripts", "build-macos.sh")];
   for (const arch of ARCHES) {
     scripts.push(
-      path.join(BUILD_MAC_DIR, arch, APP_BUNDLE_NAME, "Contents", "MacOS", "YT-Music-BitChord"),
-      path.join(BUILD_MAC_DIR, arch, "Installer-BitChord-macOS.command"),
+      path.join(BUILD_MAC_DIR, arch, APP_BUNDLE_NAME, "Contents", "MacOS", "BitChordPlus"),
+      path.join(BUILD_MAC_DIR, arch, "Installer-BitChordPlus-macOS.command"),
     );
   }
   for (const p of scripts) {
@@ -126,8 +126,8 @@ function verifyMachOHeaders() {
 
 function verifyZipsUnixPermissions() {
   const zipByArch = {
-    arm64: path.join(BUILD_MAC_DIR, `YT-Music-BitChord-v${APP_VERSION}-macOS-AppleSilicon-arm64.zip`),
-    x64: path.join(BUILD_MAC_DIR, `YT-Music-BitChord-v${APP_VERSION}-macOS-Intel-x64.zip`),
+    arm64: path.join(BUILD_MAC_DIR, `BitChordPlus-v${APP_VERSION}-macOS-AppleSilicon-arm64.zip`),
+    x64: path.join(BUILD_MAC_DIR, `BitChordPlus-v${APP_VERSION}-macOS-Intel-x64.zip`),
   };
   const zips = ARCHES.map((a) => zipByArch[a]);
   for (const zp of zips) {
@@ -135,7 +135,7 @@ function verifyZipsUnixPermissions() {
     const pyCheck = `
 import sys, zipfile
 zp = sys.argv[1]
-required_exec = ["Contents/MacOS/YT-Music-BitChord", "Contents/Resources/bin/node", "Installer-BitChord-macOS.command"]
+required_exec = ["Contents/MacOS/BitChordPlus", "Contents/Resources/bin/node", "Installer-BitChordPlus-macOS.command"]
 seen = set()
 with zipfile.ZipFile(zp, "r") as zf:
     assert zf.testzip() is None, "CRC corrompu dans le zip"

@@ -298,14 +298,11 @@ fun SettingsScreen(
     val exportDownloads by AppSettings.exportDownloads.collectAsStateWithLifecycle()
     val syncDownloadedPlaylists by AppSettings.syncDownloadedPlaylists.collectAsStateWithLifecycle()
     val downloadLikedSongs by AppSettings.downloadLikedSongs.collectAsStateWithLifecycle()
-    val downloadSpotifyCanvas by AppSettings.downloadSpotifyCanvas.collectAsStateWithLifecycle()
     val savedDownloads by Downloads.saved.collectAsStateWithLifecycle()
     val activeDownloads by Downloads.active.collectAsStateWithLifecycle()
     val availableUpdate by AppUpdateChecker.available.collectAsStateWithLifecycle()
     val offlineMode by AppSettings.offlineMode.collectAsStateWithLifecycle()
-    val autoOfflineMode by AppSettings.autoOfflineMode.collectAsStateWithLifecycle()
     val statsSource by AppSettings.statsSource.collectAsStateWithLifecycle()
-    val replayDefaultWeekly by AppSettings.replayDefaultWeekly.collectAsStateWithLifecycle()
     val bitchordPlusDisabled by AppSettings.bitchordPlusDisabled.collectAsStateWithLifecycle()
     val hideTechnicalDetails by AppSettings.hideTechnicalDetails.collectAsStateWithLifecycle()
     val plusActive = !bitchordPlusDisabled
@@ -1740,9 +1737,11 @@ fun SettingsScreen(
                     onClick = { confirmImport = true },
                 )
             }
-            val driveBackupTitle = stringResource(R.string.drive_backup_title)
-            row(driveBackupTitle, "backup", "restore", "google", "drive", "cloud") {
-                DriveBackupSettingsRow(title = driveBackupTitle, onClick = onDriveBackup)
+            if (!plusActive) {
+                val driveBackupTitle = stringResource(R.string.drive_backup_title)
+                row(driveBackupTitle, "backup", "restore", "google", "drive", "cloud") {
+                    DriveBackupSettingsRow(title = driveBackupTitle, onClick = onDriveBackup)
+                }
             }
         }
 
@@ -1981,42 +1980,44 @@ fun SettingsScreen(
                     }
                 }
             }
-            val appUpdatesTitle = "Mises à jour de l’application"
-            row(appUpdatesTitle, "update", "mise à jour", "version", "github", "bitchord") {
-                SettingsRow(
-                    icon = SfIcons.Download,
-                    title = appUpdatesTitle,
-                    subtitle = when {
-                        availableUpdate != null -> "Mise à jour disponible : v${availableUpdate!!.version}"
-                        checkingForUpdate -> "Vérification en cours…"
-                        else -> "Version actuelle : v$version · Rechercher une mise à jour"
-                    },
-                    onClick = {
-                        if (checkingForUpdate) return@SettingsRow
-                        if (availableUpdate != null) {
-                            onShowUpdateDialog()
-                        } else {
-                            checkingForUpdate = true
-                            backupScope.launch {
-                                val result = AppUpdateChecker.checkNow(version)
-                                checkingForUpdate = false
-                                when (result) {
-                                    is AppUpdateChecker.CheckResult.UpdateAvailable -> onShowUpdateDialog()
-                                    AppUpdateChecker.CheckResult.UpToDate -> Toast.makeText(
-                                        context,
-                                        "L’application est à jour (v$version)",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                    is AppUpdateChecker.CheckResult.Error -> Toast.makeText(
-                                        context,
-                                        "Impossible de vérifier les mises à jour",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+            if (!plusActive) {
+                val appUpdatesTitle = "Mises à jour de l’application"
+                row(appUpdatesTitle, "update", "mise à jour", "version", "github", "bitchord") {
+                    SettingsRow(
+                        icon = SfIcons.Download,
+                        title = appUpdatesTitle,
+                        subtitle = when {
+                            availableUpdate != null -> "Mise à jour disponible : v${availableUpdate!!.version}"
+                            checkingForUpdate -> "Vérification en cours…"
+                            else -> "Version actuelle : v$version · Rechercher une mise à jour"
+                        },
+                        onClick = {
+                            if (checkingForUpdate) return@SettingsRow
+                            if (availableUpdate != null) {
+                                onShowUpdateDialog()
+                            } else {
+                                checkingForUpdate = true
+                                backupScope.launch {
+                                    val result = AppUpdateChecker.checkNow(version)
+                                    checkingForUpdate = false
+                                    when (result) {
+                                        is AppUpdateChecker.CheckResult.UpdateAvailable -> onShowUpdateDialog()
+                                        AppUpdateChecker.CheckResult.UpToDate -> Toast.makeText(
+                                            context,
+                                            "L’application est à jour (v$version)",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        is AppUpdateChecker.CheckResult.Error -> Toast.makeText(
+                                            context,
+                                            "Impossible de vérifier les mises à jour",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
                                 }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
 

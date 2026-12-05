@@ -112,8 +112,8 @@
   --card-radius: 8px;
   --thumb-radius: 6px;
   --panel-radius: 18px;
-  --sidebar-w: 236px;
-  --rail-w: 76px;
+  --sidebar-w: 280px;
+  --rail-w: 80px;
   --sidebar-alpha: 0.28;
   --bar-alpha: 0.88;
   --ui-font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
@@ -206,6 +206,7 @@ a {
   width: 100%;
   height: 100%;
   display: flex;
+  flex-direction: column;
   overflow: hidden;
   background: var(--bg);
 }
@@ -223,7 +224,7 @@ a {
   z-index: 1;
   flex: 1;
   min-width: 0;
-  height: 100%;
+  min-height: 0;
   display: flex;
   overflow: hidden;
 }
@@ -259,7 +260,7 @@ a {
   }
 }
 .page-title {
-  font-size: 32px;
+  font-size: 36px;
   font-weight: 800;
   letter-spacing: -0.025em;
   line-height: 1.15;
@@ -435,15 +436,16 @@ a {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .sidebar-pl-row {
-  height: 46px;
+  height: 62px;
+  min-height: 62px;
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 5px 8px;
+  gap: 12px;
+  padding: 7px 10px;
   border-radius: 10px;
   color: var(--text-dim);
   text-align: left;
@@ -452,8 +454,13 @@ a {
     color 0.14s ease;
 }
 .sidebar.collapsed .sidebar-pl-row {
-  padding: 5px 8px;
+  width: 58px;
+  height: 58px;
+  min-height: 58px;
+  padding: 0;
+  margin: 0 auto;
   justify-content: center;
+  border-radius: 10px;
 }
 .sidebar-pl-row:hover {
   background: rgba(var(--glass-rgb), 0.06);
@@ -464,9 +471,9 @@ a {
   color: var(--text);
 }
 .sidebar-pl-thumb {
-  width: 36px;
-  height: 36px;
-  border-radius: 6px;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
   object-fit: cover;
   flex-shrink: 0;
   background: rgba(var(--glass-rgb), 0.09);
@@ -482,15 +489,16 @@ a {
   display: none;
 }
 .sidebar-pl-title {
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .sidebar-pl-sub {
-  font-size: 11.5px;
+  margin-top: 2px;
+  font-size: 13px;
   color: var(--text-faint);
   white-space: nowrap;
   overflow: hidden;
@@ -603,7 +611,7 @@ a {
   margin-bottom: 2px;
 }
 .shelf-title {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--text);
@@ -718,8 +726,8 @@ a {
   transform: scale(1.06);
 }
 .card-title {
-  margin-top: 9px;
-  font-size: 14px;
+  margin-top: 10px;
+  font-size: 15.5px;
   font-weight: 600;
   color: var(--text);
   display: -webkit-box;
@@ -730,7 +738,7 @@ a {
 }
 .card-sub {
   margin-top: 3px;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
@@ -760,12 +768,12 @@ a {
 }
 .track-row {
   position: relative;
-  height: 58px;
+  height: 62px;
   padding: 0 10px;
   border-radius: 10px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 13px;
   cursor: pointer;
   transition: background-color 0.12s ease;
 }
@@ -776,17 +784,17 @@ a {
   background: rgba(var(--glass-rgb), 0.09);
 }
 .track-num {
-  width: 24px;
+  width: 26px;
   text-align: center;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 .track-thumb-box {
   position: relative;
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   border-radius: var(--thumb-radius);
   overflow: hidden;
   flex-shrink: 0;
@@ -821,7 +829,7 @@ a {
   flex: 1;
 }
 .track-title {
-  font-size: 14px;
+  font-size: 15.5px;
   font-weight: 500;
   color: var(--text);
   white-space: nowrap;
@@ -834,7 +842,7 @@ a {
 }
 .track-sub {
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
@@ -848,9 +856,9 @@ a {
   color: var(--text);
 }
 .track-album {
-  flex: 0 1 220px;
+  flex: 0 1 230px;
   min-width: 0;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
@@ -890,9 +898,9 @@ a {
   color: var(--text);
 }
 .track-dur {
-  width: 44px;
+  width: 48px;
   text-align: right;
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -1084,7 +1092,7 @@ a {
   padding-bottom: 6px;
 }
 .bar-title {
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -1094,7 +1102,7 @@ a {
   transition: opacity 0.15s ease;
 }
 .bar-sub {
-  font-size: 11.5px;
+  font-size: 13px;
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
@@ -1305,7 +1313,7 @@ a {
 .apple-queue-pill.active {
   background: var(--accent);
   border-color: transparent;
-  color: #fff;
+  color: var(--accent-fg, #ffffff);
 }
 .np-overlay .apple-queue-pill {
   background: #ffffff1c;
@@ -2586,6 +2594,7 @@ a {
 }
 .toggle-switch.on:after {
   transform: translate(18px);
+  background: var(--accent-fg, #ffffff);
 }
 .skeleton-box {
   background: rgba(var(--glass-rgb), 0.08);
@@ -2632,7 +2641,7 @@ a {
 .apple-queue-pill.shuffle-toggle.is-on {
   background: var(--accent);
   border-color: transparent;
-  color: #ffffff;
+  color: var(--accent-fg, #ffffff);
 }
 .np-overlay .apple-queue-pill.shuffle-toggle.is-on {
   background: rgba(255, 255, 255, 0.92);

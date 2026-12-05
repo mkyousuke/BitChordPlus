@@ -158,7 +158,7 @@ data class YtmConnectState(
 
 /**
  * Native Kotlin implementation of the BitChord+ Connect Firebase RTDB protocol
- * matching `ytm-bitchord/src/features/YTMConnect.jsx`:
+ * matching `desktop/src/features/YTMConnect.jsx`:
  * - Presence: `GET /rooms/{room}/pc/info.json`
  * - Player state SSE: `GET /rooms/{room}/pc/state.json`
  * - Commands: `PUT /rooms/{room}/command.json`

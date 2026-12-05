@@ -33,8 +33,8 @@
 
 ## Repository Layout (GPL-3.0 Monorepo)
 
-- **`app/` · `shared/` · `sharedUi/` · `wearos/` · `tv/`** : Android application (BitChord fork, **v1.23**).
-- **[`desktop/`](desktop/)** : Standalone Desktop application for **Windows (`.exe`) & macOS Apple Silicon (`.app`/`.zip`)** (**v4.0.15**, React + Vite + Node.js server + WebView2 / WKWebView).
+- **`app/` · `shared/` · `sharedUi/` · `wearos/` · `tv/`** : Android application (BitChord fork, **v1.24**).
+- **[`desktop/`](desktop/)** : Standalone Desktop application for **Windows (`.exe`) & macOS Apple Silicon (`.app`/`.zip`)** (**v4.2.1**, React + Vite + Node.js server + WebView2 / WKWebView).
 - **[`firebase-database.rules.json`](firebase-database.rules.json)** : Official Firebase Realtime Database security rules template to import into your Firebase project.
 
 ---
@@ -53,19 +53,19 @@
 
 ##### Ecosystem, Connect & Cloud
 - **BitChord+ Connect (PC / macOS ↔ Android)** — Real-time bidirectional playback control, shared queue syncing, live status mirroring, and exact track & timestamp handoff between devices.
-- **Firebase Auth & Cloud Replay** — Email/Password Firebase security (`auth != null`), automatic Cloud Replay backups, and unified **PC + Mobile Replay stats** (Top Songs, Artists, Albums, listening time, 14-day activity & peak hours).
-- **Onboarding & Auto-Updates** — First-install wizard introducing key features & Firebase setup, plus automatic GitHub update alerts (BitChord+ Beta & upstream BitChord).
+- **Firebase Auth & Cloud Sync** — Email/Password Firebase security (`auth != null`), automatic Cloud Replay backups, **real-time bidirectional Library Sync** (pins, folders, & recency across PC and Android), and unified **PC + Mobile Replay stats**.
+- **Onboarding & Auto-Updates** — First-install wizard introducing key features & Firebase setup, plus automatic GitHub update alerts (BitChord+ & upstream BitChord).
 - **4 Consistent Languages** — Full English, French, Spanish, and Portuguese UI across both Android and Desktop (including localized YouTube Music `hl` shelves).
+- **Android Auto Artwork** — Full album cover resolution and embedded artwork support in Android Auto media cards.
 
 ##### Library, Discovery & Metadata
-- **Playlist Folders & Organization** — Color-coded playlist folders (optionally hide foldered playlists from the main list), drag-and-drop queue & library reordering, sorting (Title, Artist, Duration, Original), and duplicate filtering.
-- **Monthly Listeners & Track Stream Counts** — Live monthly listener counts and per-track stream counts on artist pages, albums, and search results (switchable between Spotify and YouTube Music sources).
+- **Pinning, Folders & Library-Only Recents** — Pin favorite items to the top of your library, organize color-coded playlist folders, drag-and-drop queue & library reordering, sort/deduplicate playlists, and keep Recents scoped strictly to items in your library (with Apple Music artist avatars).
+- **Monthly Listeners, Track Stream Counts & Full Discographies** — Live monthly listener counts and per-track stream counts on artist pages, albums, and search results, plus clickable **Albums** and **Singles & EPs** headers to load an artist's full paginated discography.
 - **Release Dates, Album Editions & New Releases** — Exact release dates on albums/singles, release years (`YYYY`) on artist discographies, smart album edition grouping (Deluxe / Remastered / Explicit), New Releases screen, and upcoming release reminders.
 - **Full Track Credits** — Liquid Glass credits modal/sheet showing performers, writers, producers, release date, label, and ISRC.
 
-##### Visuals, Lyrics & Desktop Pro Audio (`desktop/`)
-- **Apple Music & Spotify Visuals** — Apple Music animated cover art, artist profile photos, custom artist logos/typography, video artist banners, and fullscreen Spotify Canvas video loops (with offline Canvas caching on Mobile).
-- **Liquid Glass & Faithful BitChord Mode** — Kawarp audio-reactive WebGL backgrounds, Faithful BitChord fullscreen player, toggleable fullscreen cover edge blur, real-time audio-synced mini-player spectrum, Theme Studio (JSON import/export), and selectable App Icons.
+##### Visuals, Lyrics & Desktop (`desktop/`)
+- **Spotify Noir OLED & Liquid Glass** — Default Spotify Noir OLED theme (`#000000` canvas with optional floating modern player bar), Kawarp audio-reactive WebGL backgrounds, Faithful BitChord fullscreen player, Apple Music animated cover art, fullscreen Spotify Canvas video loops (with offline Canvas caching on Mobile), toggleable cover edge blur, real-time mini-player spectrum, Theme Studio (JSON import/export), and selectable App Icons.
 - **Enhanced Lyrics** — Word-by-word karaoke sync, smooth auto-scroll for unsynced lyrics, built-in lyrics translation, sync offset controls (`±100ms`), and shareable PNG Lyrics Cards.
 - **Pro Desktop Audio Engine & Tools** — 10-band EQ + preamp, Bass Boost, Reverb, Slowed + Reverb, speed/pitch control, `-14 LUFS` normalization, true Crossfade, output device selector, SponsorBlock skipping, Floating Mini-Player (PiP), offline downloads, Spotify/M3U import, customizable keyboard shortcuts, and `WEB_REMIX` (`yt_ejs`) stream deciphering for explicit / age-restricted tracks.
 
@@ -143,8 +143,8 @@ Follow these 5 simple steps:
 
 <a href="https://github.com/mkyousuke/BitChordPlus/releases" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/android/cozy.svg" alt="Download BitChord+ Releases" height="55"/></a>
 
-- **Android (APK)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`v1.23-beta`)
-- **Windows (Standalone `.exe`) & macOS Apple Silicon (`.zip`)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`desktop-v4.0.15-beta`)
+- **Android (APK)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`v1.24`)
+- **Windows (Standalone `.exe`) & macOS Apple Silicon (`.zip`)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`desktop-v4.2.1`)
 
 </div>
 

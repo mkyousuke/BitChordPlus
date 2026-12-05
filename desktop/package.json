@@ -1,7 +1,7 @@
 {
-  "name": "ytm-bitchord",
-  "version": "4.0.15",
-  "description": "YouTube Music — BitChord Pro Desktop Client",
+  "name": "bitchordplus-desktop",
+  "version": "4.2.1",
+  "description": "BitChord+ Desktop Client (Windows & macOS)",
   "private": true,
   "type": "module",
   "scripts": {

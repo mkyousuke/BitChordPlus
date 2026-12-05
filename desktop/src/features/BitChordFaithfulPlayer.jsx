@@ -1,24 +1,12 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
-  Disc3,
   Ellipsis,
-  ExternalLink,
-  Film,
-  Info,
-  ListPlus,
   LoaderCircle,
-  Minus,
-  Plus,
-  Radio,
   Repeat,
   Repeat1,
-  RotateCcw,
   Shuffle,
   Star,
-  UserRound,
-  Video,
   Volume1,
   Volume2,
   VolumeX,
@@ -32,10 +20,15 @@ import {
   useApp,
 } from "../core/app-context.js";
 import { audioEngine } from "../core/audio-pro.js";
+import {
+  closePlayerTrackMenu,
+  getCachedMotionArtwork,
+  hasCachedMotionArtwork,
+  openPlayerTrackMenu,
+  setCachedMotionArtwork,
+  usePlayerMediaStore,
+} from "../core/player-media-store.js";
 import { AppleMotionVideo } from "./AppleMotionVideo.jsx";
-const TrackCreditsModal = lazy(() =>
-  import("./TrackCreditsModal.jsx").then((m) => ({ default: m.TrackCreditsModal })),
-);
 import {
   MusicVideoStage,
   sampleImageColors,
@@ -43,8 +36,6 @@ import {
   useSpotifyCanvas,
   useTrackVideo,
 } from "./SpotifyCanvas.jsx";
-
-const bfpMotionCache = new Map();
 
 function SkipBackGlyph({ size = 28 }) {
   return (
@@ -128,12 +119,8 @@ export function BitChordFaithfulPlayer({
     accentColor,
     lyricsSources,
     selectedLyricsIdx,
-    setSelectedLyricsIdx,
     settings,
-    updateSettings,
     openTarget,
-    startRadio,
-    setPlaylistModalTracks,
     openLyricsView,
     getPlaybackTimeSec,
     seekPlayback,
@@ -141,33 +128,25 @@ export function BitChordFaithfulPlayer({
     togglePlaybackMute,
   } = useApp();
 
+  const { coverMode, menu: playerMenu } = usePlayerMediaStore();
+
   const [posSec, setPosSec] = useState(() => (getPlaybackTimeSec ? getPlaybackTimeSec() : audioEngine.getSmoothTimeSec()));
   const [dragRatio, setDragRatio] = useState(null);
   const [seekHover, setSeekHover] = useState(false);
-  const [preferStaticCover, setPreferStaticCover] = useState(false);
   const [canvasReady, setCanvasReady] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
   const [canvasZen, setCanvasZen] = useState(false);
   const [canvasVisual, setCanvasVisual] = useState(null);
   const [videoVisual, setVideoVisual] = useState(null);
   const [coverVisual, setCoverVisual] = useState(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState({
-    bottom: 24,
-    top: undefined,
-    right: 24,
-    maxHeight: 340,
-  });
 
   const seekRef = useRef(null);
   const volRef = useRef(null);
   const moreBtnRef = useRef(null);
-  const menuPortalRef = useRef(null);
 
   const isDrawer = variant === "drawer";
 
   useEffect(() => {
-    setPreferStaticCover(false);
     setCanvasReady(false);
     setMotionReady(false);
     setVideoReady(false);
@@ -175,10 +154,8 @@ export function BitChordFaithfulPlayer({
     setCanvasVisual(null);
     setVideoVisual(null);
     setCoverVisual(null);
-    setMenuOpen(false);
   }, [currentTrack?.id]);
 
-  const [creditsOpen, setCreditsOpen] = useState(false);
   const [appleMotion, setAppleMotion] = useState(null);
   const [motionReady, setMotionReady] = useState(false);
 
@@ -196,7 +173,10 @@ export function BitChordFaithfulPlayer({
   const hasActiveVideo = Boolean(wantVideo && videoReady);
 
   const wantCanvas = Boolean(
-    !wantVideo && canvasState.hasCanvas && canvasState.mediaUrl && !preferStaticCover,
+    !wantVideo &&
+      canvasState.hasCanvas &&
+      canvasState.mediaUrl &&
+      (coverMode === "auto" || coverMode === "canvas"),
   );
 
   useEffect(() => {
@@ -208,8 +188,8 @@ export function BitChordFaithfulPlayer({
     const artist = formatArtists(currentTrack.artists);
     const album = currentTrack.album?.name || "";
     const key = `${currentTrack.id || ""}|${artist}|${album || currentTrack.title}`;
-    if (bfpMotionCache.has(key)) {
-      setAppleMotion(bfpMotionCache.get(key));
+    if (hasCachedMotionArtwork(key)) {
+      setAppleMotion(getCachedMotionArtwork(key));
       return;
     }
     let cancelled = false;
@@ -223,11 +203,7 @@ export function BitChordFaithfulPlayer({
       .then((data) => {
         if (cancelled) return;
         const val = data?.found && data?.url ? data : null;
-        bfpMotionCache.set(key, val);
-        if (bfpMotionCache.size > 120) {
-          const oldest = bfpMotionCache.keys().next().value;
-          if (oldest) bfpMotionCache.delete(oldest);
-        }
+        setCachedMotionArtwork(key, val);
         setAppleMotion(val);
       })
       .catch(() => {
@@ -239,7 +215,11 @@ export function BitChordFaithfulPlayer({
   }, [active, settings?.appleMotionArtwork, wantVideo, currentTrack?.id, currentTrack?.title, currentTrack?.album?.name]);
   const hasActiveCanvas = Boolean(wantCanvas && canvasReady);
   const wantMotionCover = Boolean(
-    !wantVideo && !wantCanvas && settings?.appleMotionArtwork !== false && appleMotion?.url,
+    !wantVideo &&
+      !wantCanvas &&
+      settings?.appleMotionArtwork !== false &&
+      appleMotion?.url &&
+      (coverMode === "auto" || coverMode === "motion"),
   );
   const hasActiveMotionCover = Boolean(wantMotionCover && motionReady);
   const hasMovingMedia = Boolean(hasActiveVideo || hasActiveCanvas || hasActiveMotionCover);
@@ -278,14 +258,7 @@ export function BitChordFaithfulPlayer({
   }, [hasMovingMedia, activeMediaVisual, onCanvasVisualChange]);
 
   useEffect(() => {
-    if (!hasMovingMedia && canvasZen) {
-      setCanvasZen(false);
-    }
-  }, [hasMovingMedia, canvasZen]);
-
-  useEffect(() => {
     if (!active) {
-      setMenuOpen(false);
       return;
     }
     const readTime = () => (getPlaybackTimeSec ? getPlaybackTimeSec() : audioEngine.getSmoothTimeSec());
@@ -338,7 +311,7 @@ export function BitChordFaithfulPlayer({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  });
+  }, [dragRatio]);
 
   const handleVolumeAt = (clientX) => {
     const el = volRef.current;
@@ -348,42 +321,6 @@ export function BitChordFaithfulPlayer({
     if (setPlaybackVolume) setPlaybackVolume(vol);
     else audioEngine.setVolume(vol);
   };
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const updateAnchor = () => {
-      const btn = moreBtnRef.current;
-      if (!btn) return;
-      const rect = btn.getBoundingClientRect();
-      const openUp = rect.top >= 310 || rect.top > window.innerHeight - rect.bottom;
-      setMenuPos({
-        bottom: openUp ? Math.max(12, window.innerHeight - rect.top + 8) : undefined,
-        top: openUp ? undefined : Math.max(12, rect.bottom + 8),
-        right: Math.max(12, Math.min(window.innerWidth - 276, window.innerWidth - rect.right)),
-        maxHeight: Math.max(
-          180,
-          openUp ? rect.top - 16 : window.innerHeight - rect.bottom - 16,
-        ),
-      });
-    };
-    updateAnchor();
-    const onDown = (e) => {
-      if (
-        menuPortalRef.current &&
-        !menuPortalRef.current.contains(e.target) &&
-        moreBtnRef.current &&
-        !moreBtnRef.current.contains(e.target)
-      ) {
-        setMenuOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("resize", updateAnchor);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("resize", updateAnchor);
-    };
-  }, [menuOpen]);
 
   const liveLyricLine = useMemo(
     () =>
@@ -423,7 +360,6 @@ export function BitChordFaithfulPlayer({
   const showInlineLyric = isDrawer || npTab !== "lyrics";
 
   const handleCardCanvasClick = (e) => {
-    if (!hasMovingMedia) return;
     if (e.target.closest("button, a, [role='slider'], .inline-link, .bfp-interactive")) {
       return;
     }
@@ -442,278 +378,18 @@ export function BitChordFaithfulPlayer({
     setRepeat((prev) => (prev === "off" ? "all" : prev === "all" ? "one" : "off"));
   };
 
-  const renderContextMenu = () => {
-    if (!menuOpen || typeof document === "undefined") return null;
-    const firstArtist = artists.find((a) => a.id);
-    return createPortal(
-      <div
-        ref={menuPortalRef}
-        className="ctx-menu bfp-ctx-portal"
-        style={{
-          position: "fixed",
-          bottom: menuPos.bottom !== undefined ? `${menuPos.bottom}px` : undefined,
-          top: menuPos.top !== undefined ? `${menuPos.top}px` : undefined,
-          right: `${menuPos.right}px`,
-          maxHeight: `${menuPos.maxHeight}px`,
-          overflowY: "auto",
-          width: 264,
-          zIndex: 280,
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          className="ctx-item"
-          disabled={!videoState.hasVideo}
-          style={{
-            justifyContent: "space-between",
-            opacity: videoState.hasVideo ? 1 : 0.38,
-            cursor: videoState.hasVideo ? "pointer" : "not-allowed",
-            color: videoState.isVideoMode ? "var(--accent)" : undefined,
-            fontWeight: videoState.isVideoMode ? 600 : 400,
-          }}
-          onClick={() => {
-            if (!videoState.hasVideo) return;
-            videoState.toggleVideoMode();
-            setCanvasZen(false);
-            setMenuOpen(false);
-          }}
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-            <Video size={15} />
-            {videoState.isVideoMode ? "Passer à l’audio" : "Passer à la vidéo"}
-          </span>
-          {!videoState.hasVideo && (
-            <span style={{ fontSize: 11, opacity: 0.72 }}>
-              {videoState.loading ? "…" : "Indisponible"}
-            </span>
-          )}
-        </button>
-        <div className="ctx-sep" />
-
-        {canvasState.hasCanvas && !videoState.isVideoMode && (
-          <>
-            <button
-              type="button"
-              className="ctx-item"
-              onClick={() => {
-                setPreferStaticCover((v) => !v);
-                setCanvasZen(false);
-                setMenuOpen(false);
-              }}
-            >
-              <Film size={15} />
-              {preferStaticCover
-                ? "Passer au Spotify Canvas"
-                : appleMotion?.url && settings?.appleMotionArtwork !== false
-                  ? "Passer à la pochette animée"
-                  : "Passer à la pochette"}
-            </button>
-            <div className="ctx-sep" />
-          </>
-        )}
-
-        {lyricsSources.length > 0 && (
-          <>
-            <div
-              style={{
-                padding: "6px 10px 4px",
-                fontSize: 11,
-                fontWeight: 700,
-                textTransform: "uppercase",
-                letterSpacing: "0.07em",
-                color: "var(--text-faint)",
-              }}
-            >
-              Source des paroles
-            </div>
-            {lyricsSources.map((src, idx) => (
-              <button
-                key={`${src.providerKey || src.provider}-${idx}`}
-                type="button"
-                className="ctx-item"
-                style={{
-                  justifyContent: "space-between",
-                  color: idx === selectedLyricsIdx ? "var(--accent)" : undefined,
-                  fontWeight: idx === selectedLyricsIdx ? 600 : 400,
-                }}
-                onClick={() => {
-                  setSelectedLyricsIdx(idx);
-                  handleOpenLyrics();
-                  setMenuOpen(false);
-                }}
-              >
-                <span>{src.provider}</span>
-                <span style={{ fontSize: 11, opacity: 0.72 }}>
-                  {src.sync === "word" || src.sync === "syllable"
-                    ? "Mot à mot"
-                    : src.sync === "line"
-                      ? "Ligne"
-                      : "Texte"}
-                </span>
-              </button>
-            ))}
-            <div className="ctx-sep" />
-          </>
-        )}
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "4px 10px",
-            fontSize: 12.5,
-            color: "var(--text-dim)",
-          }}
-        >
-          <span>Décalage</span>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-            <button
-              type="button"
-              className="icon-circle-btn"
-              title="-100 ms"
-              onClick={() =>
-                updateSettings({
-                  lyricsOffsetMs: Math.max(-2000, (settings?.lyricsOffsetMs || 0) - 100),
-                })
-              }
-            >
-              <Minus size={13} />
-            </button>
-            <span style={{ minWidth: 46, textAlign: "center", fontVariantNumeric: "tabular-nums" }}>
-              {(settings?.lyricsOffsetMs || 0) > 0 ? "+" : ""}
-              {settings?.lyricsOffsetMs || 0}ms
-            </span>
-            <button
-              type="button"
-              className="icon-circle-btn"
-              title="+100 ms"
-              onClick={() =>
-                updateSettings({
-                  lyricsOffsetMs: Math.min(2000, (settings?.lyricsOffsetMs || 0) + 100),
-                })
-              }
-            >
-              <Plus size={13} />
-            </button>
-            {(settings?.lyricsOffsetMs || 0) !== 0 && (
-              <button
-                type="button"
-                className="icon-circle-btn"
-                title="Réinitialiser"
-                onClick={() => updateSettings({ lyricsOffsetMs: 0 })}
-              >
-                <RotateCcw size={12} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="ctx-sep" />
-
-        <button
-          type="button"
-          className="ctx-item"
-          onClick={() => {
-            startRadio(currentTrack);
-            setMenuOpen(false);
-          }}
-        >
-          <Radio size={15} />
-          Démarrer la radio
-        </button>
-
-        <button
-          type="button"
-          className="ctx-item"
-          onClick={() => {
-            setPlaylistModalTracks([currentTrack]);
-            setMenuOpen(false);
-          }}
-        >
-          <ListPlus size={15} />
-          Ajouter à une playlist
-        </button>
-
-        {firstArtist?.id && (
-          <button
-            type="button"
-            className="ctx-item"
-            onClick={() => {
-              openTarget({ kind: "artist", id: firstArtist.id });
-              setMenuOpen(false);
-            }}
-          >
-            <UserRound size={15} />
-            Voir l’artiste
-          </button>
-        )}
-
-        {currentTrack.album?.id && (
-          <button
-            type="button"
-            className="ctx-item"
-            onClick={() => {
-              openTarget({ kind: "album", id: currentTrack.album.id });
-              setMenuOpen(false);
-            }}
-          >
-            <Disc3 size={15} />
-            Voir l’album
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="ctx-item"
-          onClick={() => {
-            setCreditsOpen(true);
-            setMenuOpen(false);
-          }}
-        >
-          <Info size={15} />
-          Crédits du titre
-        </button>
-
-        <button
-          type="button"
-          className="ctx-item"
-          onClick={() => {
-            window.open(
-              `https://music.youtube.com/watch?v=${encodeURIComponent(currentTrack.id)}`,
-              "_blank",
-              "noopener",
-            );
-            setMenuOpen(false);
-          }}
-        >
-          <ExternalLink size={15} />
-          Ouvrir sur YouTube Music
-        </button>
-      </div>,
-      document.body,
-    );
-  };
-
   const showFullscreenEdgeBlur = settings?.fullscreenCoverBlur !== false;
 
   return (
     <div
-      className={`bfp-card bfp-card--${variant}${compactSide ? " bfp-card--compact-side" : ""}${!isDrawer && !showFullscreenEdgeBlur ? " bfp-card--no-edge-blur" : ""}${hasMovingMedia ? " has-canvas" : ""}${hasActiveMotionCover ? " has-motion-cover" : ""}${wantVideo ? " has-video" : ""}${hasMovingMedia && canvasZen ? " is-zen" : ""}`}
+      className={`bfp-card bfp-card--${variant}${compactSide ? " bfp-card--compact-side" : ""}${!isDrawer && !showFullscreenEdgeBlur ? " bfp-card--no-edge-blur" : ""}${hasMovingMedia ? " has-canvas" : ""}${hasActiveMotionCover ? " has-motion-cover" : ""}${wantVideo ? " has-video" : ""}${canvasZen ? " is-zen" : ""}`}
       style={{
         "--bfp-accent": effectiveAccent,
         "--bfp-edge-color": effectiveEdgeColor,
         "--bfp-left-edge-color": effectiveLeftEdgeColor,
       }}
       onClick={handleCardCanvasClick}
-      title={
-        hasMovingMedia
-          ? canvasZen
-            ? "Cliquer pour afficher les contrôles"
-            : "Cliquer pour masquer les contrôles"
-          : undefined
-      }
+      title={canvasZen ? "Cliquer pour afficher les contrôles" : "Cliquer pour masquer les contrôles"}
     >
       <div className="bfp-media-stage">
         {isDrawer && (
@@ -876,8 +552,19 @@ export function BitChordFaithfulPlayer({
               className="bfp-circle-btn"
               title="Options et paroles"
               aria-label="Options du titre"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((v) => !v)}
+              aria-expanded={Boolean(playerMenu)}
+              onClick={() => {
+                if (playerMenu) {
+                  closePlayerTrackMenu();
+                  return;
+                }
+                const rect = moreBtnRef.current?.getBoundingClientRect();
+                openPlayerTrackMenu({
+                  x: rect?.left ?? 24,
+                  y: rect?.top ?? 24,
+                  anchorRect: rect || null,
+                });
+              }}
             >
               <Ellipsis size={isDrawer ? 15 : 17} />
             </button>
@@ -1048,13 +735,6 @@ export function BitChordFaithfulPlayer({
           </div>
         </div>
       </div>
-
-      {renderContextMenu()}
-      {creditsOpen && (
-        <Suspense fallback={null}>
-          <TrackCreditsModal track={currentTrack} onClose={() => setCreditsOpen(false)} />
-        </Suspense>
-      )}
     </div>
   );
 }
