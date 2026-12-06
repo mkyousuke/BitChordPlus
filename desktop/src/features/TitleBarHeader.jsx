@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { artProxy, useApp } from "../core/app-context.js";
 import { useI18n } from "../core/i18n.js";
+import { BitChordPlayHeaderButton } from "./BitChordPlay.jsx";
 
 function postWinMsg(type) {
   try {
@@ -329,6 +330,8 @@ export function TitleBarHeader({ version = "4.1.0" }) {
         >
           <HardDrive size={17} strokeWidth={isDownloads ? 2.3 : 1.9} />
         </button>
+
+        <BitChordPlayHeaderButton />
 
         <button
           ref={accountBtnRef}

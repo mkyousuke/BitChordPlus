@@ -8,210 +8,690 @@
   <style>
     :root {
       --bg: #000000;
-      --card: #121212;
-      --card-hi: #1c1c1e;
-      --border: rgba(255, 255, 255, 0.1);
+      --surface: rgba(255, 255, 255, 0.045);
+      --surface-elevated: #121214;
+      --surface-hover: rgba(255, 255, 255, 0.08);
+      --hairline: rgba(255, 255, 255, 0.08);
+      --hairline-strong: rgba(255, 255, 255, 0.16);
       --text: #ffffff;
-      --dim: #a1a1aa;
+      --text-secondary: #a1a1aa;
+      --text-tertiary: #71717a;
       --accent: #ffffff;
       --accent-fg: #000000;
-      --red: #ff2d55;
-      --green: #1ed760;
+      --danger: #ff453a;
+      --live: #30d158;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --radius-pill: 999px;
     }
+
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
     html, body {
-      margin: 0; padding: 0; min-height: 100%;
-      background: var(--bg); color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
-    .wrap {
-      max-width: 540px; margin: 0 auto; padding: 14px 16px 88px;
-      display: flex; flex-direction: column; gap: 14px;
+
+    /* Ambient cover backdrop matching BitChord+ Now Playing */
+    .ambient-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
     }
-    .app-banner {
-      display: none; align-items: center; justify-content: space-between; gap: 12px;
-      background: linear-gradient(135deg, #1b1b1f, #111114);
-      border: 1px solid rgba(255,255,255,0.16); border-radius: 16px;
-      padding: 12px 14px;
+    .ambient-img {
+      position: absolute;
+      inset: -18%;
+      width: 136%;
+      height: 136%;
+      object-fit: cover;
+      filter: blur(60px) saturate(1.25) brightness(0.65);
+      opacity: 0;
+      transition: opacity 0.6s ease;
     }
-    .app-banner.visible { display: flex; }
-    .app-banner-title { font-size: 14px; font-weight: 700; }
-    .app-banner-sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
-    .btn {
-      border: none; border-radius: 999px; font-weight: 700; font-size: 13px;
-      padding: 9px 15px; cursor: pointer; display: inline-flex; align-items: center;
-      justify-content: center; gap: 6px; text-decoration: none;
-      transition: transform 0.12s ease, opacity 0.12s ease;
+    .ambient-img.ready { opacity: 0.22; }
+    .ambient-scrim {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 50% 0%, rgba(255,255,255,0.03), transparent 55%),
+                  linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0.88) 70%, #000000 100%);
     }
-    .btn:active { transform: scale(0.96); }
-    .btn-primary { background: var(--accent); color: var(--accent-fg); }
-    .btn-ghost { background: rgba(255,255,255,0.1); color: var(--text); }
-    .btn-danger { background: rgba(255,45,85,0.16); color: #ff6b81; border: 1px solid rgba(255,45,85,0.3); }
-    .btn-sm { padding: 7px 12px; font-size: 12px; }
+
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 16px 16px 96px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Top bar */
     .topbar {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
       padding: 4px 2px;
     }
-    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .dot {
-      width: 10px; height: 10px; border-radius: 50%; background: var(--dim); flex-shrink: 0;
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
     }
-    .dot.live { background: var(--green); box-shadow: 0 0 10px rgba(30,215,96,0.7); }
-    .brand-title { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
-    .brand-sub { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: var(--text);
+    }
+    .brand-meta { min-width: 0; }
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .brand-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-tertiary);
+      flex-shrink: 0;
+      transition: background 0.25s ease, box-shadow 0.25s ease;
+    }
+    .status-dot.live {
+      background: var(--live);
+      box-shadow: 0 0 8px rgba(48, 209, 88, 0.7);
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+
+    /* Glass / Noir Card */
     .card {
-      background: var(--card); border: 1px solid var(--border);
-      border-radius: 20px; padding: 16px;
+      background: var(--surface-elevated);
+      background-image: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
     }
-    .join-box { display: flex; flex-direction: column; gap: 12px; text-align: center; padding: 24px 18px; }
+
+    /* Smart Native Banner */
+    .native-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--hairline-strong);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+    .native-banner.visible { display: flex; }
+    .native-banner-title { font-size: 13px; font-weight: 600; }
+    .native-banner-sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+
+    /* Buttons */
+    .btn {
+      border: none;
+      border-radius: var(--radius-pill);
+      font-family: inherit;
+      font-weight: 600;
+      font-size: 14px;
+      padding: 11px 18px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+    .btn-primary { background: var(--accent); color: var(--accent-fg); }
+    .btn-secondary {
+      background: rgba(255,255,255,0.08);
+      color: var(--text);
+      border: 1px solid var(--hairline);
+    }
+    .btn-danger {
+      background: rgba(255, 69, 58, 0.12);
+      color: #ff6961;
+      border: 1px solid rgba(255, 69, 58, 0.25);
+    }
+    .btn-sm { padding: 7px 13px; font-size: 12px; }
+    .btn-block { width: 100%; }
+
+    /* Join 2-Step Card */
+    .join-card {
+      padding: 24px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .step-indicator {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+    }
+    .step-bars {
+      display: flex;
+      gap: 5px;
+      margin-left: auto;
+    }
+    .step-bar {
+      width: 22px;
+      height: 3px;
+      border-radius: 2px;
+      background: rgba(255,255,255,0.14);
+      transition: background 0.2s ease;
+    }
+    .step-bar.active { background: var(--text); }
+
+    .join-heading {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    .join-desc {
+      margin: 4px 0 0;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+    }
+
+    .field-group { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+    .field-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
     .input {
-      width: 100%; background: var(--card-hi); color: var(--text);
-      border: 1px solid var(--border); border-radius: 14px;
-      padding: 12px 14px; font-size: 15px; outline: none;
+      width: 100%;
+      background: rgba(255,255,255,0.05);
+      color: var(--text);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      padding: 13px 14px;
+      font-family: inherit;
+      font-size: 15px;
+      outline: none;
+      transition: border-color 0.16s ease, background 0.16s ease;
     }
-    .input:focus { border-color: rgba(255,255,255,0.4); }
-    .now-card { display: flex; flex-direction: column; gap: 14px; }
-    .now-row { display: flex; align-items: center; gap: 14px; }
+    .input:focus {
+      border-color: rgba(255,255,255,0.42);
+      background: rgba(255,255,255,0.07);
+    }
+    .input-code {
+      text-align: center;
+      font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      padding: 15px 14px;
+    }
+    .input-code::placeholder {
+      letter-spacing: 0.16em;
+      font-size: 16px;
+      font-weight: 500;
+      color: var(--text-tertiary);
+    }
+
+    .error-msg {
+      font-size: 13px;
+      color: #ff6961;
+      min-height: 18px;
+    }
+
+    .session-preview-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 13px;
+      border-radius: 12px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--hairline);
+      font-size: 13px;
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      padding: 4px 0;
+      text-decoration: underline;
+    }
+
+    /* Now Playing Card */
+    .now-card { display: flex; flex-direction: column; gap: 16px; }
+    .now-main { display: flex; align-items: center; gap: 14px; }
     .cover {
-      width: 68px; height: 68px; border-radius: 12px; object-fit: cover;
-      background: #222; flex-shrink: 0;
+      width: 68px;
+      height: 68px;
+      border-radius: 12px;
+      object-fit: cover;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--hairline);
+      flex-shrink: 0;
     }
-    .track-meta { min-width: 0; flex: 1; }
-    .track-title { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .track-artist { font-size: 13px; color: var(--dim); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .badge {
-      display: inline-block; margin-top: 6px; padding: 3px 9px; border-radius: 999px;
-      background: rgba(255,255,255,0.09); color: #e4e4e7; font-size: 11px; font-weight: 600;
+    .now-meta { min-width: 0; flex: 1; }
+    .now-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .controls { display: flex; align-items: center; justify-content: center; gap: 18px; }
+    .now-artist {
+      font-size: 13px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 3px;
+    }
+    .added-pill {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text);
+      background: rgba(255,255,255,0.08);
+      border: 1px solid var(--hairline);
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+    }
+
+    .transport {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+    }
     .ctrl-btn {
-      width: 44px; height: 44px; border-radius: 50%; border: none; cursor: pointer;
-      background: rgba(255,255,255,0.1); color: #fff; font-size: 18px;
-      display: inline-flex; align-items: center; justify-content: center;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 1px solid var(--hairline);
+      background: rgba(255,255,255,0.06);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease;
     }
-    .ctrl-btn.play { width: 54px; height: 54px; background: #fff; color: #000; font-size: 20px; }
-    .search-row { display: flex; gap: 8px; }
-    .section-head {
-      display: flex; align-items: center; justify-content: space-between;
-      margin-bottom: 10px; font-size: 14px; font-weight: 700;
+    .ctrl-btn:hover { background: rgba(255,255,255,0.11); }
+    .ctrl-btn:active { transform: scale(0.93); }
+    .ctrl-btn.primary {
+      width: 54px;
+      height: 54px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: transparent;
     }
-    .list { display: flex; flex-direction: column; gap: 8px; }
-    .item {
-      display: flex; align-items: center; gap: 11px; padding: 8px;
-      border-radius: 14px; background: rgba(255,255,255,0.04);
+
+    /* Section Header */
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
     }
-    .item img { width: 46px; height: 46px; border-radius: 9px; object-fit: cover; background: #222; flex-shrink: 0; }
-    .item-meta { min-width: 0; flex: 1; }
-    .item-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .item-sub { font-size: 12px; color: var(--dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .item-actions { display: flex; gap: 6px; flex-shrink: 0; }
-    .pill-mini {
-      border: none; border-radius: 999px; padding: 7px 10px; font-size: 12px; font-weight: 700;
-      cursor: pointer; background: rgba(255,255,255,0.12); color: #fff;
+    .sec-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
     }
-    .pill-mini.main { background: #fff; color: #000; }
-    .guests-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .sec-count {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* Search */
+    .search-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .search-input-wrap {
+      position: relative;
+      flex: 1;
+      display: flex;
+      align-items: center;
+    }
+    .search-input-icon {
+      position: absolute;
+      left: 13px;
+      color: var(--text-tertiary);
+      pointer-events: none;
+      display: flex;
+    }
+    .search-input {
+      padding: 11px 14px 11px 38px;
+      font-size: 14px;
+    }
+    .search-status {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 10px;
+      min-height: 16px;
+    }
+
+    /* Track Rows */
+    .list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .list-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 8px;
+      border-radius: var(--radius-md);
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.05);
+      transition: background 0.14s ease;
+    }
+    .list-item:hover { background: var(--surface-hover); }
+    .list-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 9px;
+      object-fit: cover;
+      background: rgba(255,255,255,0.06);
+      flex-shrink: 0;
+    }
+    .list-meta { min-width: 0; flex: 1; }
+    .list-title {
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .list-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    .row-actions { display: flex; gap: 5px; flex-shrink: 0; }
+    .pill-btn {
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-pill);
+      background: rgba(255,255,255,0.07);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 6px 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pill-btn:active { transform: scale(0.95); }
+    .pill-btn.solid {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: transparent;
+    }
+
+    /* Guests */
+    .guests-wrap { display: flex; flex-wrap: wrap; gap: 7px; }
     .guest-chip {
-      padding: 6px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
-      background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.08);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: var(--radius-pill);
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--hairline);
     }
-    .guest-chip.host { background: rgba(30,215,96,0.14); border-color: rgba(30,215,96,0.35); color: #7ef7a6; }
+    .guest-chip.host {
+      background: rgba(255,255,255,0.12);
+      border-color: var(--hairline-strong);
+      font-weight: 600;
+    }
+
+    .empty-note {
+      font-size: 13px;
+      color: var(--text-secondary);
+      padding: 6px 2px;
+    }
+
     .toast {
-      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
-      background: #fff; color: #000; padding: 10px 18px; border-radius: 999px;
-      font-size: 13px; font-weight: 700; box-shadow: 0 10px 30px rgba(0,0,0,0.55);
-      display: none; z-index: 99; max-width: 90vw; text-align: center;
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(16px);
+      background: #1c1c1f;
+      color: #ffffff;
+      border: 1px solid var(--hairline-strong);
+      padding: 10px 16px;
+      border-radius: var(--radius-pill);
+      font-size: 13px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 50;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
     }
-    .toast.show { display: block; }
-    .muted { color: var(--dim); font-size: 13px; }
-    .hidden { display: none !important; }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div id="androidAppBanner" class="app-banner">
+  <div class="ambient-backdrop">
+    <img id="ambientCover" class="ambient-img" alt="" />
+    <div class="ambient-scrim"></div>
+  </div>
+
+  <main class="app-shell">
+    <!-- Android Native Deep-Link Banner -->
+    <div id="androidAppBanner" class="native-banner">
       <div>
-        <div class="app-banner-title">Vous avez BitChord+ ?</div>
-        <div class="app-banner-sub">Ouvrez la session directement dans l’app</div>
+        <div class="native-banner-title">BitChord+ installé ?</div>
+        <div class="native-banner-sub">Ouvrir la session dans l’application</div>
       </div>
       <a id="openAppBtn" class="btn btn-primary btn-sm" href="#">Ouvrir</a>
     </div>
 
-    <div class="topbar">
+    <!-- Header -->
+    <header class="topbar">
       <div class="brand">
-        <span id="statusDot" class="dot"></span>
-        <div>
-          <div class="brand-title">BitChord+ Play</div>
-          <div id="sessionSub" class="brand-sub">Session musicale partagée</div>
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+            <circle cx="9" cy="7" r="4"/>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+          </svg>
+        </div>
+        <div class="brand-meta">
+          <div class="brand-title-row">
+            <span class="brand-title">BitChord+ Play</span>
+            <span id="statusDot" class="status-dot" title="Statut"></span>
+          </div>
+          <div id="sessionSub" class="brand-sub">Session collaborative</div>
         </div>
       </div>
       <button id="leaveBtn" class="btn btn-danger btn-sm hidden" type="button">Quitter</button>
-    </div>
+    </header>
 
-    <div id="joinCard" class="card join-box">
-      <div style="font-size:20px;font-weight:800;">Rejoindre la session</div>
-      <div id="joinHint" class="muted">Aucun compte requis — choisissez un pseudo pour ajouter vos titres.</div>
-      <input id="codeInput" class="input hidden" type="text" placeholder="Code session (ex: K7M3P9QX)" maxlength="16" />
-      <input id="dbInput" class="input hidden" type="url" placeholder="URL Firebase RTDB" />
-      <input id="nameInput" class="input" type="text" placeholder="Votre prénom ou pseudo" maxlength="28" />
-      <button id="joinBtn" class="btn btn-primary" type="button" style="padding:13px 18px;font-size:15px;">Rejoindre BitChord+ Play</button>
-      <div id="joinError" class="muted" style="color:#ff6b81;"></div>
-    </div>
+    <!-- Step 1 & Step 2 Join Flow -->
+    <section id="joinCard" class="card join-card">
+      <div class="step-indicator">
+        <span id="stepLabel">Étape 1 sur 2 · Code d’accès</span>
+        <div class="step-bars">
+          <span id="barStep1" class="step-bar active"></span>
+          <span id="barStep2" class="step-bar"></span>
+        </div>
+      </div>
 
+      <!-- Step 1: 8-char code verification -->
+      <div id="step1Pane" style="display:flex;flex-direction:column;gap:14px;">
+        <div>
+          <h1 class="join-heading">Saisir le code de session</h1>
+          <p class="join-desc">Entrez le code à 8 caractères affiché sur le lecteur de l’hôte pour déverrouiller la session.</p>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="codeInput">Code à 8 caractères</label>
+          <input id="codeInput" class="input input-code" placeholder="ABCD1234" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+        </div>
+
+        <div id="manualDbGroup" class="field-group hidden">
+          <label class="field-label" for="dbInput">URL Firebase Realtime Database</label>
+          <input id="dbInput" class="input" placeholder="https://votre-projet-default-rtdb.firebaseio.com" autocomplete="url" />
+        </div>
+
+        <div id="step1Error" class="error-msg"></div>
+        <button id="verifyCodeBtn" class="btn btn-primary btn-block" type="button">Continuer</button>
+      </div>
+
+      <!-- Step 2: Nickname -->
+      <div id="step2Pane" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
+        <div>
+          <h1 class="join-heading">Choisir votre pseudo</h1>
+          <p class="join-desc">Il apparaîtra aux autres participants et sur les titres que vous ajoutez.</p>
+        </div>
+
+        <div class="session-preview-chip">
+          <span id="verifiedHostLabel">Session vérifiée</span>
+          <button id="changeCodeBtn" class="link-btn" type="button">Modifier le code</button>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="nameInput">Votre prénom ou pseudo</label>
+          <input id="nameInput" class="input" placeholder="Ex. Alex" maxlength="28" autocomplete="nickname" />
+        </div>
+
+        <div id="step2Error" class="error-msg"></div>
+        <button id="joinBtn" class="btn btn-primary btn-block" type="button">Rejoindre la session</button>
+      </div>
+    </section>
+
+    <!-- Ended / Disconnected -->
+    <section id="endedCard" class="card join-card hidden" style="text-align:center;">
+      <h2 id="endedTitle" class="join-heading" style="font-size:19px;">Session terminée</h2>
+      <p id="endedMsg" class="join-desc">Vous avez été déconnecté de BitChord+ Play.</p>
+      <button id="rejoinBtn" class="btn btn-secondary btn-block" type="button">Rejoindre avec un code</button>
+    </section>
+
+    <!-- Active Session View -->
     <div id="sessionView" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
-      <div class="card now-card">
-        <div class="now-row">
-          <img id="nowCover" class="cover" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="" />
-          <div class="track-meta">
-            <div id="nowTitle" class="track-title">En attente de lecture…</div>
-            <div id="nowArtist" class="track-artist">Session BitChord+ Play</div>
-            <span id="nowAddedBy" class="badge hidden"></span>
+      <!-- Now Playing -->
+      <section class="card now-card">
+        <div class="now-main">
+          <img id="nowCover" class="cover" alt="" />
+          <div class="now-meta">
+            <div id="nowTitle" class="now-title">En attente de lecture</div>
+            <div id="nowArtist" class="now-artist">YouTube Music</div>
+            <div id="nowAddedBy" class="added-pill hidden"></div>
           </div>
         </div>
-        <div class="controls">
-          <button id="prevBtn" class="ctrl-btn" type="button" title="Précédent">⏮</button>
-          <button id="playPauseBtn" class="ctrl-btn play" type="button" title="Lecture / Pause">▶</button>
-          <button id="nextBtn" class="ctrl-btn" type="button" title="Suivant">⏭</button>
+        <div class="transport">
+          <button id="prevBtn" class="ctrl-btn" type="button" title="Précédent" aria-label="Précédent">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+          </button>
+          <button id="playPauseBtn" class="ctrl-btn primary" type="button" title="Lecture / Pause" aria-label="Lecture / Pause">
+            <svg id="playIcon" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            <svg id="pauseIcon" class="hidden" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+          </button>
+          <button id="nextBtn" class="ctrl-btn" type="button" title="Suivant" aria-label="Suivant">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6z"/></svg>
+          </button>
         </div>
-      </div>
+      </section>
 
-      <div class="card">
-        <div class="section-head">
-          <span>Ajouter une musique (YouTube Music)</span>
-          <a href="https://music.youtube.com" target="_blank" rel="noopener" class="muted" style="text-decoration:underline;font-weight:600;font-size:12px;">Ouvrir YT Music ↗</a>
+      <!-- Search YouTube Music -->
+      <section class="card">
+        <div class="sec-head">
+          <span class="sec-title">Rechercher sur YouTube Music</span>
+          <span class="sec-count">Sans compte</span>
         </div>
         <form id="searchForm" class="search-row">
-          <input id="searchInput" class="input" type="search" placeholder="Titre, artiste, ou lien YouTube Music…" />
-          <button class="btn btn-primary" type="submit">Chercher</button>
+          <div class="search-input-wrap">
+            <span class="search-input-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+            </span>
+            <input id="searchInput" class="input search-input" placeholder="Titre, artiste ou lien YouTube Music…" autocomplete="off" />
+          </div>
+          <button id="searchBtn" class="btn btn-primary btn-sm" type="submit">Chercher</button>
         </form>
-        <div id="searchStatus" class="muted" style="margin-top:8px;"></div>
-        <div id="searchResults" class="list" style="margin-top:10px;"></div>
-      </div>
+        <div id="searchStatus" class="search-status"></div>
+        <div id="searchResults" class="list"></div>
+      </section>
 
-      <div class="card">
-        <div class="section-head">
-          <span>File d’attente</span>
-          <span id="queueCount" class="muted">0 titre</span>
+      <!-- Queue -->
+      <section class="card">
+        <div class="sec-head">
+          <span class="sec-title">File d’attente</span>
+          <span id="queueCount" class="sec-count">0 titre</span>
         </div>
-        <div id="queueList" class="list"></div>
-      </div>
-
-      <div class="card">
-        <div class="section-head">
-          <span>Participants</span>
-          <span id="guestCount" class="muted">0 / 20</span>
+        <div id="queueList" class="list">
+          <div class="empty-note">La file est vide — ajoutez un titre ci-dessus.</div>
         </div>
-        <div id="guestsList" class="guests-row"></div>
-        <div class="muted" style="margin-top:10px;font-size:11px;">Déconnexion automatique après 1 h d’inactivité ou fermeture de l’onglet.</div>
-      </div>
-    </div>
+      </section>
 
-    <div id="endedCard" class="card join-box hidden">
-      <div style="font-size:18px;font-weight:800;" id="endedTitle">Session terminée</div>
-      <div class="muted" id="endedMsg">L’hôte a arrêté la session ou vous avez été déconnecté pour inactivité.</div>
-      <button id="rejoinBtn" class="btn btn-ghost" type="button">Réessayer</button>
+      <!-- Members -->
+      <section class="card">
+        <div class="sec-head">
+          <span class="sec-title">Participants</span>
+          <span id="guestCount" class="sec-count">1 / 20</span>
+        </div>
+        <div id="guestsList" class="guests-wrap"></div>
+      </section>
     </div>
-  </div>
+  </main>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -219,64 +699,146 @@
       const INACTIVITY_MS = 60 * 60 * 1000;
       const HEARTBEAT_MS = 10 * 60 * 1000;
       const MAX_MEMBERS = 20;
+      const FALLBACK_SEARCH_INSTANCES = [
+        "https://pipedapi.kavin.rocks",
+        "https://api.piped.private.coffee",
+        "https://pipedapi.adminforge.de"
+      ];
+      const INVIDIOUS_FALLBACKS = [
+        "https://inv.nadeko.net",
+        "https://iv.datura.network"
+      ];
 
       const $ = (id) => document.getElementById(id);
-      const toastEl = $("toast");
       let toastTimer = 0;
       function toast(msg) {
-        toastEl.textContent = msg;
-        toastEl.classList.add("show");
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.add("show");
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+        toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
       }
 
-      function decodeB64Url(str) {
-        if (!str) return "";
+      // Firebase RTDB often coerces dense arrays into {"0": ..., "1": ...} objects
+      function toArray(val) {
+        if (Array.isArray(val)) return val.filter((x) => x !== null && x !== undefined);
+        if (val && typeof val === "object") {
+          return Object.keys(val)
+            .sort((a, b) => Number(a) - Number(b))
+            .map((k) => val[k])
+            .filter((x) => x !== null && x !== undefined);
+        }
+        return [];
+      }
+
+      function fromB64UrlBytes(str) {
+        let b64 = String(str || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+        while (b64.length % 4) b64 += "=";
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      function decodeB64UrlText(str) {
         try {
-          const pad = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
-          return atob(pad);
-        } catch { return ""; }
-      }
-      function encodeB64Url(str) {
-        return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+          return new TextDecoder().decode(fromB64UrlBytes(str));
+        } catch {
+          return "";
+        }
       }
 
-      function parseParams() {
+      // Byte-for-byte compatible with Android & Desktop AES-GCM PBKDF2-SHA256 spec
+      async function decryptFirebaseUrl(token, rawCode) {
+        const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (!token || !code) return "";
+        try {
+          const bytes = fromB64UrlBytes(token);
+          if (bytes.length < 8 + 12 + 17) return "";
+          const randSalt = bytes.slice(0, 8);
+          const iv = bytes.slice(8, 20);
+          const cipher = bytes.slice(20);
+          const prefix = new TextEncoder().encode("BCP1");
+          const fullSalt = new Uint8Array(prefix.length + randSalt.length);
+          fullSalt.set(prefix, 0);
+          fullSalt.set(randSalt, prefix.length);
+
+          const keyMaterial = await crypto.subtle.importKey(
+            "raw",
+            new TextEncoder().encode(code),
+            "PBKDF2",
+            false,
+            ["deriveKey"]
+          );
+          const aesKey = await crypto.subtle.deriveKey(
+            { name: "PBKDF2", salt: fullSalt, iterations: 100000, hash: "SHA-256" },
+            keyMaterial,
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["decrypt"]
+          );
+          const plainBuf = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv, tagLength: 128 },
+            aesKey,
+            cipher
+          );
+          const text = new TextDecoder().decode(plainBuf).trim().replace(/\/+$/, "");
+          return /^https?:\/\//i.test(text) ? text : "";
+        } catch {
+          return "";
+        }
+      }
+
+      function parseUrlParams() {
         const hashParams = new URLSearchParams((location.hash || "").replace(/^#/, ""));
         const qParams = new URLSearchParams(location.search || "");
-        const code = (hashParams.get("s") || qParams.get("s") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-        const dbRaw = hashParams.get("db") || qParams.get("db") || "";
-        let db = dbRaw.startsWith("http") ? dbRaw : decodeB64Url(dbRaw);
-        db = (db || "").trim().replace(/\/+$/, "");
-        return { code, db, rawDbB64: db ? encodeB64Url(db) : "" };
+        const k = (hashParams.get("k") || qParams.get("k") || "").trim();
+        // Keep legacy #s=...&db=... support only if explicitly provided, while always confirming code in Step 1
+        const legacyCode = (hashParams.get("s") || qParams.get("s") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const legacyDbRaw = (hashParams.get("db") || qParams.get("db") || "").trim();
+        let legacyDb = /^https?:\/\//i.test(legacyDbRaw) ? legacyDbRaw : (legacyDbRaw ? decodeB64UrlText(legacyDbRaw) : "");
+        legacyDb = /^https?:\/\//i.test(legacyDb) ? legacyDb.trim().replace(/\/+$/, "") : "";
+        return { k, legacyCode, legacyDb };
       }
 
-      const params = parseParams();
-      if (/Android/i.test(navigator.userAgent || "") && params.code && params.db) {
+      const urlParams = parseUrlParams();
+      if (/Android/i.test(navigator.userAgent || "")) {
         $("androidAppBanner").classList.add("visible");
-        $("openAppBtn").href = `bitchord://play?s=${encodeURIComponent(params.code)}&db=${encodeURIComponent(params.rawDbB64)}`;
+        $("openAppBtn").href = urlParams.k
+          ? `bitchord://play?k=${encodeURIComponent(urlParams.k)}`
+          : "bitchord://play";
       }
-      if (!params.code) $("codeInput").classList.remove("hidden");
-      if (!params.db) $("dbInput").classList.remove("hidden");
-      $("codeInput").value = params.code;
-      $("dbInput").value = params.db;
+
+      const hasEncryptedDb = Boolean(urlParams.k);
+      if (!hasEncryptedDb) {
+        $("manualDbGroup").classList.remove("hidden");
+        if (urlParams.legacyDb) {
+          $("dbInput").value = urlParams.legacyDb;
+        } else {
+          $("dbInput").value = localStorage.getItem("bcp_play_db") || "";
+        }
+      }
+      if (urlParams.legacyCode) {
+        $("codeInput").value = urlParams.legacyCode;
+      }
       $("nameInput").value = localStorage.getItem("bcp_play_name") || "";
 
       const guestId = localStorage.getItem("bcp_play_gid") || ("g_" + Math.random().toString(36).slice(2, 10));
       localStorage.setItem("bcp_play_gid", guestId);
 
-      let activeCode = params.code;
-      let activeDb = params.db;
+      let activeCode = "";
+      let activeDb = "";
       let guestName = "Invité";
       let es = null;
       let joined = false;
       let lastActivityAt = Date.now();
       let hbTimer = 0;
       let idleTimer = 0;
-      let hiddenAt = 0;
       let hiddenPauseTimer = 0;
+      let debounceSearchTimer = 0;
       let pendingSearchId = "";
-      let searchTimeout = 0;
+      let searchFallbackTimer = 0;
+      let lastSearchQuery = "";
       let sessionData = { active: false, hostName: "", nowPlaying: null, queue: [], members: {}, searchRes: {} };
 
       function basePath() { return `${activeDb}/play/${encodeURIComponent(activeCode)}`; }
@@ -284,16 +846,33 @@
 
       async function rtdbPut(sub, val) {
         return fetch(`${basePath()}/${sub}.json`, {
-          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(val),
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(val),
         });
       }
       async function rtdbPatch(sub, val) {
         return fetch(`${basePath()}/${sub}.json`, {
-          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(val),
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(val),
         });
       }
       function rtdbDeleteKeepalive(sub) {
         try { fetch(`${basePath()}/${sub}.json`, { method: "DELETE", keepalive: true }).catch(() => {}); } catch {}
+      }
+
+      function setJoinStep(step, hostLabel) {
+        const s1 = step === 1;
+        $("step1Pane").classList.toggle("hidden", !s1);
+        $("step2Pane").classList.toggle("hidden", s1);
+        $("barStep1").classList.add("active");
+        $("barStep2").classList.toggle("active", !s1);
+        $("stepLabel").textContent = s1 ? "Étape 1 sur 2 · Code d’accès" : "Étape 2 sur 2 · Participant";
+        if (!s1 && hostLabel) {
+          $("verifiedHostLabel").textContent = `Session de ${hostLabel} (${activeCode})`;
+          setTimeout(() => $("nameInput").focus(), 40);
+        }
       }
 
       function showView(which, title, msg) {
@@ -307,21 +886,33 @@
         }
       }
 
-      function applyPatch(path, data) {
+      function applyEvent(evType, path, data) {
         if (path === "/") {
-          sessionData = data && typeof data === "object" ? data : { active: false };
+          if (evType === "patch" && data && typeof data === "object") {
+            for (const [k, v] of Object.entries(data)) {
+              if (v === null) delete sessionData[k];
+              else sessionData[k] = v;
+            }
+          } else {
+            sessionData = data && typeof data === "object" ? data : { active: false };
+          }
           return;
         }
         const parts = path.split("/").filter(Boolean);
-        if (parts.length === 0) return;
+        if (!parts.length) return;
         let cur = sessionData;
         for (let i = 0; i < parts.length - 1; i++) {
           if (!cur[parts[i]] || typeof cur[parts[i]] !== "object") cur[parts[i]] = {};
           cur = cur[parts[i]];
         }
         const last = parts[parts.length - 1];
-        if (data === null) delete cur[last];
-        else cur[last] = data;
+        if (data === null) {
+          delete cur[last];
+        } else if (evType === "patch" && typeof data === "object" && !Array.isArray(data) && cur[last] && typeof cur[last] === "object") {
+          cur[last] = { ...cur[last], ...data };
+        } else {
+          cur[last] = data;
+        }
       }
 
       function render() {
@@ -334,21 +925,31 @@
         const np = sessionData.nowPlaying;
         const membersObj = sessionData.members && typeof sessionData.members === "object" ? sessionData.members : {};
         const members = Object.values(membersObj).filter((m) => m && m.name);
-        $("sessionSub").textContent = `${sessionData.hostName || "Hôte"} • Code ${activeCode}`;
+        $("sessionSub").textContent = `${sessionData.hostName || "Hôte"} · ${activeCode}`;
         $("guestCount").textContent = `${members.length} / ${MAX_MEMBERS}`;
-        $("guestsList").innerHTML = "";
+
+        const guestsBox = $("guestsList");
+        guestsBox.innerHTML = "";
         members.sort((a, b) => (b.isHost ? 1 : 0) - (a.isHost ? 1 : 0)).forEach((m) => {
           const chip = document.createElement("span");
           chip.className = "guest-chip" + (m.isHost ? " host" : "");
-          chip.textContent = m.isHost ? `${m.name} (Hôte)` : m.name;
-          $("guestsList").appendChild(chip);
+          chip.textContent = m.isHost ? `${m.name} · Hôte` : m.name;
+          guestsBox.appendChild(chip);
         });
 
         if (np && np.title) {
           $("nowTitle").textContent = np.title;
           $("nowArtist").textContent = np.artist || "YouTube Music";
-          if (np.thumbnailUrl) $("nowCover").src = np.thumbnailUrl;
-          $("playPauseBtn").textContent = np.isPlaying ? "⏸" : "▶";
+          if (np.thumbnailUrl) {
+            $("nowCover").src = np.thumbnailUrl;
+            const amb = $("ambientCover");
+            if (amb.src !== np.thumbnailUrl) {
+              amb.src = np.thumbnailUrl;
+              amb.onload = () => amb.classList.add("ready");
+            }
+          }
+          $("playIcon").classList.toggle("hidden", Boolean(np.isPlaying));
+          $("pauseIcon").classList.toggle("hidden", !np.isPlaying);
           if (np.addedBy) {
             $("nowAddedBy").textContent = `Ajouté par ${np.addedBy}`;
             $("nowAddedBy").classList.remove("hidden");
@@ -357,25 +958,26 @@
           }
         }
 
-        const q = Array.isArray(sessionData.queue) ? sessionData.queue : [];
+        const q = toArray(sessionData.queue).filter((tr) => tr && tr.title);
         $("queueCount").textContent = `${q.length} titre${q.length > 1 ? "s" : ""}`;
         const qList = $("queueList");
         qList.innerHTML = "";
         if (q.length === 0) {
-          qList.innerHTML = `<div class="muted">La file est vide — cherchez un titre ci-dessus !</div>`;
+          qList.innerHTML = `<div class="empty-note">La file d’attente est vide — ajoutez un titre ci-dessus.</div>`;
         } else {
           q.forEach((tr) => {
-            if (!tr || !tr.title) return;
             const row = document.createElement("div");
-            row.className = "item";
+            row.className = "list-item";
             const img = document.createElement("img");
+            img.className = "list-thumb";
             img.src = tr.thumbnailUrl || "";
+            img.alt = "";
             const meta = document.createElement("div");
-            meta.className = "item-meta";
+            meta.className = "list-meta";
             const t = document.createElement("div");
-            t.className = "item-title"; t.textContent = tr.title;
+            t.className = "list-title"; t.textContent = tr.title;
             const s = document.createElement("div");
-            s.className = "item-sub"; s.textContent = tr.addedBy ? `${tr.artist || ""} • par ${tr.addedBy}` : (tr.artist || "");
+            s.className = "list-sub"; s.textContent = tr.addedBy ? `${tr.artist || ""} · par ${tr.addedBy}` : (tr.artist || "");
             meta.append(t, s);
             row.append(img, meta);
             qList.appendChild(row);
@@ -384,43 +986,50 @@
 
         if (pendingSearchId && sessionData.searchRes && sessionData.searchRes[pendingSearchId]) {
           const res = sessionData.searchRes[pendingSearchId];
-          renderSearchResults(Array.isArray(res.items) ? res.items : []);
-          pendingSearchId = "";
-          clearTimeout(searchTimeout);
+          finishSearchWithResults(toArray(res.items), pendingSearchId);
         }
+      }
+
+      function finishSearchWithResults(items, reqId) {
+        if (reqId && reqId !== pendingSearchId) return;
+        pendingSearchId = "";
+        clearTimeout(searchFallbackTimer);
+        renderSearchResults(items);
       }
 
       function renderSearchResults(items) {
         const box = $("searchResults");
         box.innerHTML = "";
-        if (!items.length) {
+        if (!items || !items.length) {
           $("searchStatus").textContent = "Aucun résultat trouvé.";
           return;
         }
         $("searchStatus").textContent = "";
         items.forEach((tr) => {
           const row = document.createElement("div");
-          row.className = "item";
+          row.className = "list-item";
           const img = document.createElement("img");
-          img.src = tr.thumbnailUrl || "";
+          img.className = "list-thumb";
+          img.src = tr.thumbnailUrl || (tr.videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(tr.videoId)}/hqdefault.jpg` : "");
+          img.alt = "";
           const meta = document.createElement("div");
-          meta.className = "item-meta";
+          meta.className = "list-meta";
           const t = document.createElement("div");
-          t.className = "item-title"; t.textContent = tr.title || "";
+          t.className = "list-title"; t.textContent = tr.title || "";
           const s = document.createElement("div");
-          s.className = "item-sub"; s.textContent = tr.artist || "";
+          s.className = "list-sub"; s.textContent = tr.artist || "YouTube Music";
           meta.append(t, s);
 
           const acts = document.createElement("div");
-          acts.className = "item-actions";
+          acts.className = "row-actions";
           const bAdd = document.createElement("button");
-          bAdd.className = "pill-mini"; bAdd.textContent = "+ File";
+          bAdd.className = "pill-btn"; bAdd.type = "button"; bAdd.textContent = "+ File";
           bAdd.onclick = () => sendTrackCmd("enqueue", tr);
           const bNext = document.createElement("button");
-          bNext.className = "pill-mini"; bNext.textContent = "Suivant";
+          bNext.className = "pill-btn"; bNext.type = "button"; bNext.textContent = "Suivant";
           bNext.onclick = () => sendTrackCmd("play_next", tr);
           const bPlay = document.createElement("button");
-          bPlay.className = "pill-mini main"; bPlay.textContent = "▶";
+          bPlay.className = "pill-btn solid"; bPlay.type = "button"; bPlay.textContent = "Lire";
           bPlay.onclick = () => sendTrackCmd("play_now", tr);
           acts.append(bAdd, bNext, bPlay);
 
@@ -429,14 +1038,116 @@
         });
       }
 
+      async function publicMusicSearchFallback(q) {
+        const encoded = encodeURIComponent(q);
+        for (const base of FALLBACK_SEARCH_INSTANCES) {
+          try {
+            const r = await fetch(`${base}/search?q=${encoded}&filter=music_songs`, { signal: AbortSignal.timeout(4000) });
+            if (!r.ok) continue;
+            const data = await r.json();
+            const rawItems = Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : []);
+            const mapped = rawItems
+              .map((it) => {
+                const url = String(it?.url || "");
+                const m = url.match(/[?&]v=([A-Za-z0-9_-]{11})/);
+                const videoId = it?.videoId || (m ? m[1] : "");
+                if (!videoId) return null;
+                return {
+                  videoId,
+                  title: it?.title || "Titre",
+                  artist: it?.uploaderName || it?.author || "YouTube Music",
+                  thumbnailUrl: it?.thumbnail || `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`,
+                };
+              })
+              .filter(Boolean)
+              .slice(0, 12);
+            if (mapped.length) return mapped;
+          } catch {}
+        }
+        for (const base of INVIDIOUS_FALLBACKS) {
+          try {
+            const r = await fetch(`${base}/api/v1/search?q=${encoded}&type=video`, { signal: AbortSignal.timeout(4000) });
+            if (!r.ok) continue;
+            const arr = await r.json();
+            if (!Array.isArray(arr)) continue;
+            const mapped = arr
+              .filter((it) => it && it.videoId)
+              .slice(0, 12)
+              .map((it) => ({
+                videoId: it.videoId,
+                title: it.title || "Titre",
+                artist: it.author || "YouTube Music",
+                thumbnailUrl: `https://i.ytimg.com/vi/${encodeURIComponent(it.videoId)}/hqdefault.jpg`,
+              }));
+            if (mapped.length) return mapped;
+          } catch {}
+        }
+        return [];
+      }
+
+      async function runMusicSearch(rawQ) {
+        const q = String(rawQ || "").trim();
+        if (!q || !joined) return;
+        const vid = extractVideoId(q);
+        if (vid) {
+          await sendTrackCmd("enqueue", {
+            videoId: vid,
+            title: "Titre YouTube Music",
+            artist: "Lien partagé",
+            thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+          });
+          $("searchInput").value = "";
+          $("searchStatus").textContent = "";
+          return;
+        }
+        touchActivity();
+        const reqId = "q_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+        pendingSearchId = reqId;
+        lastSearchQuery = q;
+        $("searchStatus").textContent = "Recherche sur YouTube Music…";
+
+        rtdbPut(`searchReq/${reqId}`, { q: q.slice(0, 100), gid: guestId, at: Date.now() }).catch(() => {});
+
+        // Poll RTDB directly in case mobile SSE connection sleeps/batches
+        [650, 1400, 2200].forEach((delayMs) => {
+          setTimeout(async () => {
+            if (pendingSearchId !== reqId) return;
+            try {
+              const r = await fetch(`${basePath()}/searchRes/${encodeURIComponent(reqId)}.json`);
+              if (!r.ok) return;
+              const data = await r.json();
+              if (pendingSearchId === reqId && data && data.items) {
+                finishSearchWithResults(toArray(data.items), reqId);
+              }
+            } catch {}
+          }, delayMs);
+        });
+
+        clearTimeout(searchFallbackTimer);
+        searchFallbackTimer = setTimeout(async () => {
+          if (pendingSearchId !== reqId) return;
+          const items = await publicMusicSearchFallback(q);
+          if (pendingSearchId === reqId) {
+            finishSearchWithResults(items, reqId);
+          }
+        }, 2400);
+      }
+
       async function sendCmd(payload) {
         if (!joined) return;
         touchActivity();
         const cid = "c_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
         await rtdbPut(`cmd/${cid}`, { ...payload, by: guestName, gid: guestId, at: Date.now() });
       }
+
       async function sendTrackCmd(type, tr) {
-        await sendCmd({ type, videoId: tr.videoId, title: tr.title, artist: tr.artist || "", thumbnailUrl: tr.thumbnailUrl || "" });
+        await sendCmd({
+          type,
+          videoId: tr.videoId,
+          title: tr.title,
+          artist: tr.artist || "",
+          thumbnailUrl: tr.thumbnailUrl || "",
+        });
         toast(type === "play_now" ? `Lecture : ${tr.title}` : type === "play_next" ? `À suivre : ${tr.title}` : `Ajouté : ${tr.title}`);
       }
 
@@ -450,18 +1161,27 @@
       function openSse() {
         closeSse();
         es = new EventSource(`${basePath()}.json`);
-        const onEv = (ev) => {
+        const onPut = (ev) => {
           try {
             const msg = JSON.parse(ev.data || "null");
             if (!msg || typeof msg !== "object") return;
-            applyPatch(String(msg.path || "/"), msg.data);
+            applyEvent("put", String(msg.path || "/"), msg.data);
             render();
           } catch {}
         };
-        es.addEventListener("put", onEv);
-        es.addEventListener("patch", onEv);
+        const onPatch = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data || "null");
+            if (!msg || typeof msg !== "object") return;
+            applyEvent("patch", String(msg.path || "/"), msg.data);
+            render();
+          } catch {}
+        };
+        es.addEventListener("put", onPut);
+        es.addEventListener("patch", onPatch);
         es.onerror = () => $("statusDot").classList.remove("live");
       }
+
       function closeSse() {
         if (es) { try { es.close(); } catch {} es = null; }
         $("statusDot").classList.remove("live");
@@ -473,36 +1193,81 @@
         closeSse();
         clearInterval(hbTimer);
         clearInterval(idleTimer);
+        clearTimeout(searchFallbackTimer);
         showView(nextView, title, msg);
       }
 
-      async function join() {
-        activeCode = ($("codeInput").value || params.code).trim().toUpperCase();
-        activeDb = ($("dbInput").value || params.db).trim().replace(/\/+$/, "");
-        guestName = ($("nameInput").value || "").trim().slice(0, 28) || "Invité";
-        localStorage.setItem("bcp_play_name", guestName);
-        $("joinError").textContent = "";
-        if (!activeCode || !activeDb) {
-          $("joinError").textContent = "Code de session ou base Firebase manquant.";
+      // Step 1: Verify code (and decrypt #k if present)
+      async function verifyCode() {
+        const code = ($("codeInput").value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        $("step1Error").textContent = "";
+        if (code.length < 6) {
+          $("step1Error").textContent = "Entrez le code à 8 caractères affiché chez l’hôte.";
           return;
         }
-        $("joinBtn").disabled = true;
+        $("verifyCodeBtn").disabled = true;
         try {
+          let dbUrl = "";
+          if (hasEncryptedDb) {
+            dbUrl = await decryptFirebaseUrl(urlParams.k, code);
+            if (!dbUrl) {
+              $("step1Error").textContent = "Code invalide — vérifiez le code à 8 caractères.";
+              return;
+            }
+          } else {
+            dbUrl = ($("dbInput").value || "").trim().replace(/\/+$/, "");
+            if (!/^https?:\/\//i.test(dbUrl)) {
+              $("step1Error").textContent = "URL Firebase invalide.";
+              return;
+            }
+            localStorage.setItem("bcp_play_db", dbUrl);
+          }
+
+          activeCode = code;
+          activeDb = dbUrl;
+
           const snapRes = await fetch(`${basePath()}.json`);
-          const snap = snapRes.ok ? await snapRes.json() : null;
+          if (!snapRes.ok) {
+            $("step1Error").textContent = "Accès Firebase refusé — vérifiez les règles /play.";
+            return;
+          }
+          const snap = await snapRes.json();
           if (!snap || snap.active !== true) {
-            $("joinError").textContent = "Session introuvable ou terminée.";
+            $("step1Error").textContent = "Session introuvable ou terminée.";
             return;
           }
           const count = snap.members ? Object.keys(snap.members).length : 0;
           if (count >= MAX_MEMBERS && !(snap.members && snap.members[guestId])) {
-            $("joinError").textContent = "Session complète (max 20 participants).";
+            $("step1Error").textContent = "Session complète (20 participants max).";
             return;
           }
           sessionData = snap;
+          setJoinStep(2, snap.hostName || "l’hôte");
+        } catch {
+          $("step1Error").textContent = "Impossible de vérifier ce code pour le moment.";
+        } finally {
+          $("verifyCodeBtn").disabled = false;
+        }
+      }
+
+      // Step 2: Join with nickname
+      async function joinWithNickname() {
+        guestName = ($("nameInput").value || "").trim().slice(0, 28);
+        $("step2Error").textContent = "";
+        if (!guestName) {
+          $("step2Error").textContent = "Entrez un prénom ou pseudo.";
+          return;
+        }
+        localStorage.setItem("bcp_play_name", guestName);
+        $("joinBtn").disabled = true;
+        try {
           await rtdbPut(`members/${encodeURIComponent(guestId)}`, {
-            id: guestId, name: guestName, isHost: false, via: "web",
-            joinedAt: Date.now(), lastActiveAt: Date.now(),
+            id: guestId,
+            name: guestName,
+            isHost: false,
+            via: "web",
+            joinedAt: Date.now(),
+            lastActiveAt: Date.now(),
           });
           joined = true;
           touchActivity();
@@ -524,50 +1289,61 @@
               disconnectCleanly("ended", "Déconnecté pour inactivité", "Aucune interaction depuis 1 h.");
             }
           }, 30_000);
-        } catch (err) {
-          $("joinError").textContent = "Connexion impossible. Vérifiez les règles Firebase /play.";
+        } catch {
+          $("step2Error").textContent = "Connexion impossible. Vérifiez votre réseau.";
         } finally {
           $("joinBtn").disabled = false;
         }
       }
 
-      $("joinBtn").onclick = join;
-      $("rejoinBtn").onclick = () => showView("join");
-      $("leaveBtn").onclick = () => disconnectCleanly("ended", "Session quittée", "Vous avez quitté la session BitChord+ Play.");
+      $("verifyCodeBtn").onclick = verifyCode;
+      $("codeInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); verifyCode(); }
+      });
+      $("codeInput").addEventListener("input", () => {
+        const clean = $("codeInput").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if ($("codeInput").value !== clean) $("codeInput").value = clean;
+      });
+
+      $("changeCodeBtn").onclick = () => {
+        activeCode = "";
+        setJoinStep(1);
+      };
+      $("joinBtn").onclick = joinWithNickname;
+      $("nameInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); joinWithNickname(); }
+      });
+
+      $("rejoinBtn").onclick = () => {
+        setJoinStep(1);
+        showView("join");
+      };
+      $("leaveBtn").onclick = () => disconnectCleanly("ended", "Session quittée", "Vous avez quitté BitChord+ Play.");
       $("prevBtn").onclick = () => { sendCmd({ type: "prev" }); toast("Piste précédente"); };
       $("playPauseBtn").onclick = () => { sendCmd({ type: "toggle_play" }); };
       $("nextBtn").onclick = () => { sendCmd({ type: "next" }); toast("Piste suivante"); };
 
-      $("searchForm").onsubmit = async (e) => {
+      $("searchForm").onsubmit = (e) => {
         e.preventDefault();
-        const q = $("searchInput").value.trim();
-        if (!q || !joined) return;
-        const vid = extractVideoId(q);
-        if (vid) {
-          await sendTrackCmd("enqueue", { videoId: vid, title: "Titre YouTube Music", artist: "Lien partagé", thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` });
-          $("searchInput").value = "";
-          return;
-        }
-        touchActivity();
-        pendingSearchId = "q_" + Math.random().toString(36).slice(2, 10);
-        $("searchStatus").textContent = "Recherche sur YouTube Music…";
-        $("searchResults").innerHTML = "";
-        await rtdbPut(`searchReq/${pendingSearchId}`, { q: q.slice(0, 100), gid: guestId, at: Date.now() });
-        clearTimeout(searchTimeout);
-        searchTimeout = setTimeout(() => {
-          if (pendingSearchId) {
-            $("searchStatus").textContent = "L’hôte met du temps à répondre… vérifiez qu’il est bien en ligne.";
-            pendingSearchId = "";
-          }
-        }, 12_000);
+        clearTimeout(debounceSearchTimer);
+        runMusicSearch($("searchInput").value);
       };
+      $("searchInput").addEventListener("input", () => {
+        const val = $("searchInput").value.trim();
+        clearTimeout(debounceSearchTimer);
+        if (val.length < 2 || extractVideoId(val)) return;
+        debounceSearchTimer = setTimeout(() => {
+          if ($("searchInput").value.trim() === val && val !== lastSearchQuery) {
+            runMusicSearch(val);
+          }
+        }, 450);
+      });
 
       window.addEventListener("pagehide", () => { if (joined) rtdbDeleteKeepalive(`members/${encodeURIComponent(guestId)}`); closeSse(); });
       window.addEventListener("beforeunload", () => { if (joined) rtdbDeleteKeepalive(`members/${encodeURIComponent(guestId)}`); closeSse(); });
       document.addEventListener("visibilitychange", () => {
         if (!joined) return;
         if (document.visibilityState === "hidden") {
-          hiddenAt = Date.now();
           hiddenPauseTimer = setTimeout(() => closeSse(), 3 * 60 * 1000);
         } else {
           clearTimeout(hiddenPauseTimer);
@@ -578,6 +1354,9 @@
           }
         }
       });
+
+      setJoinStep(1);
+      setTimeout(() => $("codeInput").focus(), 60);
     })();
   </script>
 </body>

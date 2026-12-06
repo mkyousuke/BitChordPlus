@@ -1039,6 +1039,9 @@ input[type="range"].pro-h-range::-webkit-slider-thumb {
 .pro-drawer-media {
   position: relative;
   width: 100%;
+  max-width: 388px;
+  margin-left: auto;
+  margin-right: auto;
   aspect-ratio: 1 / 1;
   max-height: 390px;
   border-radius: 14px;
@@ -1370,13 +1373,18 @@ input[type="range"].pro-h-range::-webkit-slider-thumb {
 
 .bfp-card--drawer {
   width: 100%;
+  max-width: 388px;
+  margin-left: auto;
+  margin-right: auto;
   height: clamp(390px, 52vh, 470px);
   border-radius: 18px;
   margin-bottom: 6px;
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(var(--glass-rgb), 0.12);
 }
 
-.bfp-card.has-canvas {
+.bfp-card--fullscreen.has-canvas,
+.bfp-card--fullscreen.has-video,
+.bfp-card--fullscreen.has-motion-cover {
   cursor: pointer;
 }
 

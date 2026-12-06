@@ -1169,8 +1169,17 @@ export class AudioProEngine {
 
       this.applyPlaybackRateToDecks();
       targetAudio.src = info.streamUrl;
+      const requestedStart = Number(options?.startSeconds || 0);
       targetAudio.currentTime = 0;
       targetAudio.load();
+      if (requestedStart > 0.5) {
+        const onMeta = () => {
+          try {
+            targetAudio.currentTime = requestedStart;
+          } catch {}
+        };
+        targetAudio.addEventListener("loadedmetadata", onMeta, { once: true });
+      }
       this.applyPlaybackRateToDecks();
 
       try {
@@ -1284,6 +1293,10 @@ export class AudioProEngine {
     if (token !== this.activeLoadToken) return false;
 
     if (!info?.playableDirect || !info?.streamUrl) {
+      if (wasPlaying) {
+        this.decks[this.activeDeck]?.play().catch(() => {});
+        this.playing = true;
+      }
       this.buffering = false;
       this.emit(true);
       return false;
@@ -1383,9 +1396,41 @@ export class AudioProEngine {
     return true;
   }
 
+  cueTrack(track, startSec = 0) {
+    if (!track?.id) return;
+    this.activeLoadToken += 1;
+    this.cancelCrossfade();
+    this.crossfadePending = false;
+    for (const d of this.decks) {
+      try {
+        d.pause();
+        d.removeAttribute("src");
+      } catch {}
+    }
+    this.backend = "direct";
+    this.audio = this.decks[this.activeDeck];
+    this.currentTrack = track;
+    this.currentMediaId = track.id;
+    const dur = Math.max(0, Number(track.duration || 0));
+    const safePos = dur > 0 ? Math.min(dur, Math.max(0, Number(startSec) || 0)) : Math.max(0, Number(startSec) || 0);
+    this.duration = dur;
+    this.expectedDuration = dur;
+    this.lastKnownPos = safePos;
+    this.lastSyncPerf = performance.now();
+    this.playing = false;
+    this.buffering = false;
+    this.updateMediaSession(track);
+    this.emit(true);
+    this.emitPro();
+  }
+
   togglePlay() {
     if (!this.currentTrack) return;
     if (this.backend === "direct") {
+      if (!this.audio?.getAttribute("src")) {
+        this.loadAndPlay(this.currentTrack, "auto", { startSeconds: this.lastKnownPos });
+        return;
+      }
       if (this.audio.paused) {
         this.ensureWebAudio();
         this.audio.play().catch(() => {});

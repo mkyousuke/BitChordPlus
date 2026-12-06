@@ -1343,13 +1343,8 @@ private fun BitChordApp(
     val incomingPlayInvite by BitChordPlayLink.pending.collectAsStateWithLifecycle()
     LaunchedEffect(incomingPlayInvite) {
         val invite = incomingPlayInvite ?: return@LaunchedEffect
-        BitChordPlayManager.joinAsGuest(
-            rawCode = invite.code,
-            rawFirebaseUrl = invite.firebaseUrl,
-        )
         dismissPlayer()
         forkUi.showBitChordPlaySheet = true
-        BitChordPlayLink.handled()
     }
     LaunchedEffect(Unit) {
         BitChordPlayManager.notices.collect { message ->
@@ -2944,7 +2939,11 @@ private fun BitChordApp(
             albumName = current.albumName ?: extra.albumName,
         )
     }
-    val activePlayerSong = if (isPcTarget) pcSong else playerSong
+    val activePlayerSong = when {
+        isPlayGuest -> playGuestSong ?: playerSong
+        isPcTarget -> pcSong
+        else -> playerSong
+    }
     // The three-dot menu snapshots the track into songActions when it's opened,
     // so a menu opened before the lookup above resolves would otherwise be
     // stuck without album/artist rows even after the ids come in. Keep it in
@@ -2992,11 +2991,25 @@ private fun BitChordApp(
                     }?.displayName?.takeIf(String::isNotBlank)
             }
         val pcQueue = remember(connectState.pcState.queue) { connectState.pcState.queueSongs() }
-        val activeQueue = if (isPcTarget) pcQueue else player.queue
-        val activeQueueIdx = if (isPcTarget) {
-            connectState.pcState.queueIndex.coerceIn(0, (pcQueue.size - 1).coerceAtLeast(0))
-        } else {
-            player.queueIndex
+        val playGuestQueue = remember(bitChordPlayState.queue) {
+            bitChordPlayState.queue.filter { it.videoId.isNotBlank() }.map { tr ->
+                Song(
+                    videoId = tr.videoId,
+                    title = tr.title.ifBlank { "Titre" },
+                    artist = tr.artist.ifBlank { "YouTube Music" },
+                    thumbnailUrl = tr.thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/${tr.videoId}/hqdefault.jpg" },
+                )
+            }
+        }
+        val activeQueue = when {
+            isPlayGuest -> playGuestQueue
+            isPcTarget -> pcQueue
+            else -> player.queue
+        }
+        val activeQueueIdx = when {
+            isPlayGuest -> -1
+            isPcTarget -> connectState.pcState.queueIndex.coerceIn(0, (pcQueue.size - 1).coerceAtLeast(0))
+            else -> player.queueIndex
         }
         NowPlayingScreen(
             song = displayedSong,
@@ -7139,6 +7152,8 @@ private fun LibraryTopBarActions(
                 val showAllFilter = when {
                     route.shelf.title.equals("Albums", ignoreCase = true) ->
                         com.music.bitchord.data.model.LibrarySearchFilter.ALBUMS
+                    route.shelf.title.equals("Playlists", ignoreCase = true) ->
+                        com.music.bitchord.data.model.LibrarySearchFilter.PLAYLISTS
                     route.shelf.title.equals("Artists", ignoreCase = true) ->
                         com.music.bitchord.data.model.LibrarySearchFilter.ARTISTS
                     route.shelf.title.equals("Subscriptions", ignoreCase = true) ->
@@ -7180,6 +7195,15 @@ private fun LibraryTopBarActions(
         }
         is AppRoute.PlaylistFolder -> {
             val currentFolder = playlistFolders.firstOrNull { it.id == route.folderId } ?: return
+            if (onSearchSection != null) {
+                IconButton(onClick = { onSearchSection(com.music.bitchord.data.model.LibrarySearchFilter.PLAYLISTS) }) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.search),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
             IconButton(onClick = { forkUi.addingPlaylistsToFolderId = currentFolder.id }) {
                 Icon(
                     Icons.Rounded.PlaylistAdd,
@@ -7955,7 +7979,9 @@ private fun BitChordConnectPhoneBridge(
                     id = id,
                     title = p("title").orEmpty(),
                     artist = p("artist").orEmpty(),
+                    artistId = p("artistId").orEmpty(),
                     album = p("album").orEmpty(),
+                    albumId = p("albumId").orEmpty(),
                     artwork = p("artwork").orEmpty(),
                     duration = p("duration")?.toIntOrNull() ?: 0,
                 ).toSong()
@@ -8038,17 +8064,28 @@ private fun BitChordConnectPhoneBridge(
                 }
                 "LIKE" -> c.currentMediaItem?.toSong()?.let { latestLike(it) }
                 "PLAY_TRACK", "PLAY_QUEUE" -> {
-                    val arr = payload?.get("queue") as? kotlinx.serialization.json.JsonArray
-                        ?: payload?.get("tracks") as? kotlinx.serialization.json.JsonArray
-                    val songs = arr?.mapNotNull { el ->
-                        val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                    val rawQ = payload?.get("queue") ?: payload?.get("tracks")
+                    val objList = when (rawQ) {
+                        is kotlinx.serialization.json.JsonArray -> rawQ.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                        is kotlinx.serialization.json.JsonObject -> rawQ.entries
+                            .sortedBy { it.key.toIntOrNull() ?: Int.MAX_VALUE }
+                            .mapNotNull { it.value as? kotlinx.serialization.json.JsonObject }
+                        else -> emptyList()
+                    }
+                    val songs = objList.mapNotNull { o ->
                         fun s(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
                         val id = s("id").ifBlank { s("videoId") }
                         if (id.isBlank()) null else com.music.bitchord.data.connect.YtmQueueTrack(
-                            id = id, title = s("title"), artist = s("artist"), album = s("album"),
-                            artwork = s("artwork"), duration = s("duration").toIntOrNull() ?: 0,
+                            id = id,
+                            title = s("title"),
+                            artist = s("artist"),
+                            artistId = s("artistId"),
+                            album = s("album"),
+                            albumId = s("albumId"),
+                            artwork = s("artwork"),
+                            duration = s("duration").toIntOrNull() ?: 0,
                         ).toSong()
-                    }.orEmpty().ifEmpty {
+                    }.ifEmpty {
                         listOfNotNull(payloadSong())
                     }
                     if (songs.isNotEmpty()) {

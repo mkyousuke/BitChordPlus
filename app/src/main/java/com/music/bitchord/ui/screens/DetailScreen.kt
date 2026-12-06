@@ -98,6 +98,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import kotlin.math.roundToInt
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -1206,7 +1207,7 @@ fun DetailScreen(
                     )
                 }
 
-                if (reorder == null && !isArtist && matches.size >= 12) {
+                if (reorder == null && page.type == BrowseType.PLAYLIST && folder == null && matches.size >= 12) {
                     PlaylistFastScrollbar(
                         listState = listState,
                         palette = palette,
@@ -3161,13 +3162,19 @@ private fun PlaylistFastScrollbar(
         }
     }
 
+    val dragRequests = remember { Channel<Float>(Channel.CONFLATED) }
     val scrollFraction by remember(listState) {
         derivedStateOf {
             val info = listState.layoutInfo
             val total = info.totalItemsCount
-            val visible = info.visibleItemsInfo.size
-            val maxFirst = (total - visible).coerceAtLeast(1)
-            (listState.firstVisibleItemIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+            val visibleItems = info.visibleItemsInfo
+            if (total <= 1 || visibleItems.isEmpty()) return@derivedStateOf 0f
+            if (!listState.canScrollBackward) return@derivedStateOf 0f
+            if (!listState.canScrollForward) return@derivedStateOf 1f
+            val maxFirst = (total - visibleItems.size).coerceAtLeast(1)
+            val avgSize = (visibleItems.sumOf { it.size }.toFloat() / visibleItems.size.toFloat()).coerceAtLeast(1f)
+            val subProgress = (listState.firstVisibleItemScrollOffset / avgSize).coerceIn(0f, 1f)
+            ((listState.firstVisibleItemIndex + subProgress) / maxFirst.toFloat()).coerceIn(0f, 1f)
         }
     }
     val activeFraction = if (dragging) dragFraction else scrollFraction
@@ -3189,13 +3196,19 @@ private fun PlaylistFastScrollbar(
         label = "fastScrollThumbAlpha",
     )
 
+    LaunchedEffect(listState) {
+        for (fraction in dragRequests) {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total <= 1) continue
+            val maxFirst = (total - info.visibleItemsInfo.size).coerceAtLeast(1)
+            val targetIndex = (fraction * maxFirst).roundToInt().coerceIn(0, total - 1)
+            listState.scrollToItem(targetIndex)
+        }
+    }
+
     fun jumpToFraction(fraction: Float) {
-        val info = listState.layoutInfo
-        val total = info.totalItemsCount
-        if (total <= 1) return
-        val maxFirst = (total - info.visibleItemsInfo.size).coerceAtLeast(1)
-        val targetIndex = (fraction * maxFirst).roundToInt().coerceIn(0, total - 1)
-        scope.launch { listState.scrollToItem(targetIndex) }
+        dragRequests.trySend(fraction.coerceIn(0f, 1f))
     }
 
     val latestWidthPx by rememberUpdatedState(trackWidthPx)

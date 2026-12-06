@@ -17,6 +17,8 @@ import {
   formatArtists,
   formatTime,
   pickThumb,
+  resolveAndOpenAlbum,
+  resolveAndOpenArtist,
   useApp,
 } from "../core/app-context.js";
 import { audioEngine } from "../core/audio-pro.js";
@@ -126,6 +128,9 @@ export function BitChordFaithfulPlayer({
     seekPlayback,
     setPlaybackVolume,
     togglePlaybackMute,
+    isRemoteMirror,
+    showToast,
+    apiFetch,
   } = useApp();
 
   const { coverMode, menu: playerMenu } = usePlayerMediaStore();
@@ -160,7 +165,7 @@ export function BitChordFaithfulPlayer({
   const [motionReady, setMotionReady] = useState(false);
 
   const videoState = useTrackVideo(currentTrack, {
-    active: Boolean(active && currentTrack),
+    active: Boolean(active && currentTrack && !isRemoteMirror),
     autoPlayVideos: settings?.preferSongOverVideo === false && settings?.autoPlayVideos !== false,
   });
 
@@ -360,11 +365,16 @@ export function BitChordFaithfulPlayer({
   const showInlineLyric = isDrawer || npTab !== "lyrics";
 
   const handleCardCanvasClick = (e) => {
+    if (isDrawer) return;
     if (e.target.closest("button, a, [role='slider'], .inline-link, .bfp-interactive")) {
       return;
     }
     setCanvasZen((prev) => !prev);
   };
+
+  useEffect(() => {
+    if (isDrawer && canvasZen) setCanvasZen(false);
+  }, [isDrawer, canvasZen]);
 
   const handleOpenLyrics = () => {
     if (isDrawer) {
@@ -389,7 +399,7 @@ export function BitChordFaithfulPlayer({
         "--bfp-left-edge-color": effectiveLeftEdgeColor,
       }}
       onClick={handleCardCanvasClick}
-      title={canvasZen ? "Cliquer pour afficher les contrôles" : "Cliquer pour masquer les contrôles"}
+      title={isDrawer ? undefined : canvasZen ? "Cliquer pour afficher les contrôles" : "Cliquer pour masquer les contrôles"}
     >
       <div className="bfp-media-stage">
         {isDrawer && (
@@ -403,7 +413,7 @@ export function BitChordFaithfulPlayer({
         )}
 
         {/* Cas 1 : Pochette HD pleine hauteur (plein écran) ou fondue verticalement (tiroir) */}
-        <div className={`bfp-cover-fade${hasActiveCanvas || hasActiveVideo || wantVideo ? " is-hidden" : ""}`}>
+        <div className={`bfp-cover-fade${hasActiveCanvas || hasActiveVideo ? " is-hidden" : ""}`}>
           {coverUrl ? (
             <img
               src={coverUrl}
@@ -468,6 +478,8 @@ export function BitChordFaithfulPlayer({
               onError={() => {
                 setVideoReady(false);
                 setVideoVisual(null);
+                videoState.exitVideoMode?.();
+                showToast?.("Vidéo indisponible");
               }}
               onSampleFrame={setVideoVisual}
             />
@@ -506,16 +518,16 @@ export function BitChordFaithfulPlayer({
                 artists.map((artist, idx) => (
                   <span key={`${artist.id || artist.name}-${idx}`}>
                     {idx > 0 && " & "}
-                    {artist.id ? (
+                    {artist.id || (artist.name && artist.name !== "YouTube Music") ? (
                       <span
                         className="inline-link"
                         role="link"
                         tabIndex={0}
-                        onClick={() => openTarget({ kind: "artist", id: artist.id })}
+                        onClick={() => resolveAndOpenArtist({ artist, openTarget, apiFetch, showToast })}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            openTarget({ kind: "artist", id: artist.id });
+                            resolveAndOpenArtist({ artist, openTarget, apiFetch, showToast });
                           }
                         }}
                       >
@@ -528,6 +540,25 @@ export function BitChordFaithfulPlayer({
                 ))
               ) : (
                 <span>YouTube Music</span>
+              )}
+              {currentTrack.album?.name && (
+                <>
+                  <span> — </span>
+                  <span
+                    className="inline-link"
+                    role="link"
+                    tabIndex={0}
+                    onClick={() => resolveAndOpenAlbum({ track: currentTrack, openTarget, apiFetch, showToast })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        resolveAndOpenAlbum({ track: currentTrack, openTarget, apiFetch, showToast });
+                      }
+                    }}
+                  >
+                    {currentTrack.album.name}
+                  </span>
+                </>
               )}
             </div>
           </div>

@@ -111,6 +111,7 @@ function normalizeConfig(raw) {
   const deviceName = String(raw?.deviceName || getDefaultDeviceName()).trim() || getDefaultDeviceName();
   const enabled = raw?.enabled !== false;
   const autoConnect = raw?.autoConnect !== false;
+  const includeFirebaseUrlInPlayQr = raw?.includeFirebaseUrlInPlayQr !== false;
   return {
     firebaseUrl: firebaseUrl || DEFAULT_FIREBASE_URL,
     roomCode: roomCode || DEFAULT_ROOM_CODE,
@@ -119,6 +120,7 @@ function normalizeConfig(raw) {
     enabled,
     autoConnect,
     bidirectional: true,
+    includeFirebaseUrlInPlayQr,
   };
 }
 
@@ -170,6 +172,17 @@ function extractPublicArtworkUrl(track) {
   return "";
 }
 
+function toConnectQueueArray(raw) {
+  if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === "object");
+  if (raw && typeof raw === "object") {
+    return Object.keys(raw)
+      .sort((a, b) => Number(a) - Number(b))
+      .map((k) => raw[k])
+      .filter((item) => item && typeof item === "object");
+  }
+  return [];
+}
+
 function normalizeTrackShape(track, fallbackId = "", fallbackPayload = null) {
   const id = String(track?.id || fallbackId || "").trim();
   if (!id) return null;
@@ -178,10 +191,11 @@ function normalizeTrackShape(track, fallbackId = "", fallbackPayload = null) {
     ? track.artists.filter((a) => a && a.name)
     : [];
   const fallbackArtistName = String(payload.artist || "").trim();
+  const fallbackArtistId = String(payload.artistId || track?.artistId || "").trim() || null;
   const artists =
     rawArtists.length > 0
-      ? rawArtists
-      : [{ name: fallbackArtistName || "YouTube Music" }];
+      ? rawArtists.map((a, idx) => (idx === 0 && !a.id && fallbackArtistId ? { ...a, id: fallbackArtistId } : a))
+      : [{ name: fallbackArtistName || "YouTube Music", id: fallbackArtistId }];
 
   const rawThumbs = Array.isArray(track?.thumbs) ? track.thumbs.filter((t) => t?.url) : [];
   const fallbackArt = String(payload.artwork || "").trim();
@@ -197,12 +211,13 @@ function normalizeTrackShape(track, fallbackId = "", fallbackPayload = null) {
         ];
 
   const albumName = track?.album?.name || payload.album || "";
+  const albumId = track?.album?.id || payload.albumId || track?.albumId || null;
   return {
     ...track,
     id,
     title: track?.title || String(payload.title || "").trim() || `Titre (${id})`,
     artists,
-    album: albumName ? (typeof track?.album === "object" ? track.album : { name: albumName }) : null,
+    album: albumName || albumId ? (typeof track?.album === "object" && track.album ? { ...track.album, name: albumName || track.album.name, id: albumId } : { name: albumName || "", id: albumId }) : null,
     thumbs,
     duration: Number(track?.duration || payload.duration || 0),
   };
@@ -225,7 +240,9 @@ function serializeQueueForConnect(rawQueue, rawIndex) {
     id: String(t?.id || ""),
     title: String(t?.title || "YouTube Music"),
     artist: formatArtists(t?.artists, "YouTube Music"),
+    artistId: t?.artists?.[0]?.id || "",
     album: t?.album?.name || "",
+    albumId: t?.album?.id || "",
     artwork: extractPublicArtworkUrl(t),
     duration: Math.max(0, Math.round(Number(t?.duration || 0))),
   }));
@@ -320,7 +337,9 @@ export function YTMConnectButton() {
             id: track.id,
             title: track.title || "YouTube Music",
             artist: formatArtists(track.artists, "YouTube Music") || "YouTube Music",
+            artistId: track.artists?.[0]?.id || "",
             album: track.album?.name || "",
+            albumId: track.album?.id || "",
             artwork: extractPublicArtworkUrl(track),
             duration: Math.max(0, Math.round(track.duration || 0)),
           },
@@ -360,7 +379,9 @@ export function YTMConnectButton() {
     return {
       title: track.title || "YouTube Music",
       artist: artistText || "YouTube Music",
+      artistId: track.artists?.[0]?.id || "",
       album: track.album?.name || "",
+      albumId: track.album?.id || "",
       artwork: extractPublicArtworkUrl(track),
       videoId: track.id || "",
       currentTime: durSec > 0 ? Math.min(durSec, curSec) : curSec,
@@ -412,6 +433,11 @@ export function YTMConnectButton() {
           if (data?.lastUpdated != null) updateClockFromFirebase(data.lastUpdated);
         }
       } catch {}
+      if (payload.videoId) {
+        try {
+          localStorage.setItem("ytm_connect_last_snapshot_v1", JSON.stringify({ ...payload, lastUpdated: Date.now() }));
+        } catch {}
+      }
     },
     [buildPlayerState],
   );
@@ -649,7 +675,7 @@ export function YTMConnectButton() {
           break;
 
         case "SEEK": {
-          const val = Number(payload.value);
+          const val = Number(payload.value ?? payload.seconds);
           if (Number.isFinite(val)) {
             audioEngine.seekTo(val);
           }
@@ -657,7 +683,7 @@ export function YTMConnectButton() {
         }
 
         case "SET_VOLUME": {
-          const val = Number(payload.value);
+          const val = Number(payload.value ?? payload.volume);
           if (Number.isFinite(val)) {
             audioEngine.setVolume(Math.max(0, Math.min(100, val)) / 100);
           }
@@ -717,14 +743,14 @@ export function YTMConnectButton() {
         }
 
         case "PLAY_QUEUE": {
-          const autoPlay = payload.autoPlay !== false;
-          const startSec = Math.max(0, Number(payload.startSeconds || 0));
-          const rawTracks = Array.isArray(payload.tracks) ? payload.tracks : [];
+          const autoPlay = payload.autoPlay !== false && payload.autoPlay !== "false";
+          const startSec = Math.max(0, Number(payload.startSeconds ?? payload.seconds ?? 0));
+          const rawTracks = toConnectQueueArray(payload.tracks ?? payload.queue);
           const normalized = rawTracks
-            .map((t) => normalizeTrackShape(t, t?.id || "", t))
+            .map((t) => normalizeTrackShape(t, t?.id || t?.videoId || "", t))
             .filter(Boolean);
           if (normalized.length > 0) {
-            const rawIdx = Number(payload.startIndex) || 0;
+            const rawIdx = Number(payload.startIndex ?? payload.index ?? 0) || 0;
             const startIdx = Math.max(0, Math.min(normalized.length - 1, rawIdx));
             ctx.playTracks?.(normalized, startIdx, { forceLocal: true });
             const targetId = normalized[startIdx]?.id;
@@ -1018,45 +1044,97 @@ export function YTMConnectButton() {
 
     const handlePhoneEvent = (ev) => {
       if (cancelled) return;
+      const isPatch = ev.type === "patch";
       try {
         const parsed = JSON.parse(ev.data || "null");
         if (!parsed || typeof parsed !== "object") return;
         const path = String(parsed.path || "/");
         const data = parsed.data;
         if (path === "/") {
-          const infoObj = data?.info && typeof data.info === "object" ? data.info : null;
-          if (infoObj) recordPhonePing(infoObj);
-          setPhoneInfo(infoObj);
-          setPhoneState(data?.state && typeof data.state === "object" ? data.state : null);
+          if (!data || typeof data !== "object") {
+            if (!isPatch) {
+              setPhoneInfo(null);
+              setPhoneState(null);
+            }
+            return;
+          }
+          if (data.info !== undefined) {
+            const infoObj = data.info && typeof data.info === "object" ? data.info : null;
+            if (infoObj) recordPhonePing(infoObj);
+            setPhoneInfo((prev) => (isPatch && infoObj ? { ...(prev || {}), ...infoObj } : infoObj));
+          } else if (!isPatch) {
+            setPhoneInfo(null);
+          }
+          if (data.state !== undefined) {
+            const stObj = data.state && typeof data.state === "object" ? data.state : null;
+            setPhoneState((prev) => {
+              if (!stObj) return isPatch ? prev : null;
+              const merged = isPatch && prev ? { ...prev, ...stObj } : stObj;
+              return { ...merged, queue: toConnectQueueArray(merged.queue) };
+            });
+          } else if (!isPatch) {
+            setPhoneState(null);
+          }
         } else if (path === "/info") {
           const infoObj = data && typeof data === "object" ? data : null;
           if (infoObj) recordPhonePing(infoObj);
-          setPhoneInfo(infoObj);
+          setPhoneInfo((prev) => (isPatch && infoObj ? { ...(prev || {}), ...infoObj } : infoObj));
         } else if (path.startsWith("/info/")) {
-          const k = path.slice("/info/".length);
+          const k = path.slice("/info/".length).split("/")[0];
           setPhoneInfo((prev) => {
             const next = { ...(prev || {}), [k]: data };
             recordPhonePing(next);
             return next;
           });
         } else if (path === "/state") {
-          setPhoneState(data && typeof data === "object" ? data : null);
+          const stObj = data && typeof data === "object" ? data : null;
+          setPhoneState((prev) => {
+            if (!stObj) return isPatch ? prev : null;
+            const merged = isPatch && prev ? { ...prev, ...stObj } : stObj;
+            return { ...merged, queue: toConnectQueueArray(merged.queue) };
+          });
+        } else if (path.startsWith("/state/queue/")) {
+          const idxKey = path.slice("/state/queue/".length).split("/")[0];
+          const idx = Number(idxKey);
+          if (Number.isInteger(idx) && idx >= 0) {
+            setPhoneState((prev) => {
+              const prevObj = prev && typeof prev === "object" ? prev : {};
+              const nextQ = [...toConnectQueueArray(prevObj.queue)];
+              if (data === null) nextQ.splice(idx, 1);
+              else if (typeof data === "object") nextQ[idx] = { ...(nextQ[idx] || {}), ...data };
+              return { ...prevObj, queue: nextQ.filter(Boolean) };
+            });
+          }
         } else if (path.startsWith("/state/")) {
-          const k = path.slice("/state/".length);
-          setPhoneState((prev) => ({ ...(prev || {}), [k]: data }));
+          const k = path.slice("/state/".length).split("/")[0];
+          const val = k === "queue" ? toConnectQueueArray(data) : data;
+          setPhoneState((prev) => ({ ...(prev || {}), [k]: val }));
         }
       } catch {}
     };
 
+    // Fast cached startup hydration so the last Connect song shows immediately
+    try {
+      const cachedRaw = localStorage.getItem("ytm_connect_last_snapshot_v1");
+      if (cachedRaw) {
+        const cachedSnap = JSON.parse(cachedRaw);
+        if (cachedSnap?.videoId) {
+          appRef.current?.hydrateInitialConnectTrack?.(cachedSnap);
+        }
+      }
+    } catch {}
+
     const fetchPhoneSnapshot = async () => {
       try {
-        const [phoneUrl, pcListUrl] = await Promise.all([
+        const [phoneUrl, pcListUrl, selfStateUrl] = await Promise.all([
           withFirebaseAuthUrl(phoneSseUrl),
           withFirebaseAuthUrl(`${base}/pcList.json`),
+          withFirebaseAuthUrl(`${base}/pcs/${encodeURIComponent(config.deviceId)}/state.json`),
         ]);
-        const [rPhone, rPcs] = await Promise.all([
+        const [rPhone, rPcs, rSelf] = await Promise.all([
           fetch(phoneUrl),
           fetch(pcListUrl),
+          fetch(selfStateUrl).catch(() => null),
         ]);
         if (rPhone.status === 401 || rPhone.status === 403 || rPcs.status === 401 || rPcs.status === 403) {
           if (!cancelled) {
@@ -1065,6 +1143,7 @@ export function YTMConnectButton() {
           }
           return;
         }
+        let remotePhoneSnap = null;
         if (rPhone.ok) {
           const data = await rPhone.json().catch(() => null);
           if (!cancelled && data && typeof data === "object") {
@@ -1072,8 +1151,22 @@ export function YTMConnectButton() {
             const infoObj = data.info && typeof data.info === "object" ? data.info : null;
             if (infoObj) recordPhonePing(infoObj);
             if (infoObj) setPhoneInfo(infoObj);
-            if (data.state && typeof data.state === "object") setPhoneState(data.state);
+            if (data.state && typeof data.state === "object") {
+              const cleanState = { ...data.state, queue: toConnectQueueArray(data.state.queue) };
+              setPhoneState(cleanState);
+              remotePhoneSnap = cleanState;
+            }
           }
+        }
+        const selfSnap = rSelf?.ok ? await rSelf.json().catch(() => null) : null;
+        const candidates = [remotePhoneSnap, selfSnap].filter((s) => s && s.videoId);
+        if (!cancelled && candidates.length > 0) {
+          candidates.sort((a, b) => Number(b.lastUpdated || 0) - Number(a.lastUpdated || 0));
+          const latest = candidates[0];
+          try {
+            localStorage.setItem("ytm_connect_last_snapshot_v1", JSON.stringify(latest));
+          } catch {}
+          appRef.current?.hydrateInitialConnectTrack?.(latest);
         }
         if (rPcs.ok) {
           const pcMap = await rPcs.json().catch(() => null);
@@ -1167,7 +1260,7 @@ export function YTMConnectButton() {
     if (
       phoneOnline &&
       phoneState &&
-      (phoneState.videoId || (Array.isArray(phoneState.queue) && phoneState.queue.length > 0))
+      (phoneState.videoId || toConnectQueueArray(phoneState.queue).length > 0)
     ) {
       const grace = phoneHandoffGraceRef.current;
       const inGrace = Date.now() < grace.until && grace.autoPlay;
@@ -1178,6 +1271,11 @@ export function YTMConnectButton() {
           // Keep optimistic playing mirror while the phone loads and buffers the handoff queue
           return;
         }
+      }
+      if (phoneState?.videoId) {
+        try {
+          localStorage.setItem("ytm_connect_last_snapshot_v1", JSON.stringify(phoneState));
+        } catch {}
       }
       appRef.current?.setConnectRemoteState?.({
         state: phoneState,
@@ -1275,7 +1373,9 @@ export function YTMConnectButton() {
             state: {
               title: sel.title || "YouTube Music",
               artist: sel.artist || "YouTube Music",
+              artistId: sel.artistId || "",
               album: sel.album || "",
+              albumId: sel.albumId || "",
               artwork: sel.artwork || "",
               videoId: sel.id || "",
               currentTime: 0,
@@ -1298,7 +1398,9 @@ export function YTMConnectButton() {
           videoId: track.id,
           title: track.title || "",
           artist: formatArtists(track.artists, "YouTube Music"),
+          artistId: track.artists?.[0]?.id || "",
           album: track.album?.name || "",
+          albumId: track.album?.id || "",
           artwork: extractPublicArtworkUrl(track),
           duration: Math.max(0, Math.round(Number(track.duration || 0))),
         });
@@ -1309,7 +1411,9 @@ export function YTMConnectButton() {
           videoId: track.id,
           title: track.title || "",
           artist: formatArtists(track.artists, "YouTube Music"),
+          artistId: track.artists?.[0]?.id || "",
           album: track.album?.name || "",
+          albumId: track.album?.id || "",
           artwork: extractPublicArtworkUrl(track),
           duration: Math.max(0, Math.round(Number(track.duration || 0))),
         });
@@ -1330,7 +1434,9 @@ export function YTMConnectButton() {
       id: st.videoId,
       title: st.title,
       artist: st.artist,
+      artistId: st.artistId || "",
       album: st.album,
+      albumId: st.albumId || "",
       artwork: st.artwork,
       duration: st.duration,
     };
@@ -1391,15 +1497,15 @@ export function YTMConnectButton() {
               .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)
               .map((s) => s.trim())
               .filter(Boolean)
-              .map((name) => ({ name, id: null })),
-            album: it.album ? { name: it.album, id: null } : null,
+              .map((name, idx) => ({ name, id: idx === 0 && it.artistId ? it.artistId : null })),
+            album: it.album || it.albumId ? { name: it.album || "", id: it.albumId || null } : null,
             duration: Math.max(0, Number(it.duration || 0)),
             thumbs: it.artwork
               ? [{ url: it.artwork, width: 544, height: 544 }]
               : [{ url: `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`, width: 480, height: 360 }],
           };
         };
-        const rawList = Array.isArray(phoneState.queue) ? phoneState.queue : [];
+        const rawList = toConnectQueueArray(phoneState.queue);
         let handoffTracks = rawList.map(toLocalTrack).filter(Boolean);
         let handoffIdx = handoffTracks.findIndex((t) => t.id === phoneState.videoId);
         if (handoffIdx < 0) {
@@ -1952,6 +2058,44 @@ export function ConnectSessionsSettings() {
           className={`pro-connect-switch${draftEnabled ? " is-on" : ""}`}
           onClick={handleToggleEnabled}
           aria-label={t("connect_enable")}
+        >
+          <span className="pro-connect-switch-track">
+            <span className="pro-connect-switch-thumb" />
+          </span>
+        </button>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          padding: "10px 12px",
+          borderRadius: 12,
+          background: "rgba(255,255,255,0.04)",
+          border: "1px solid rgba(255,255,255,0.08)",
+          marginBottom: 10,
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>Inclure l’URL Firebase dans le QR BitChord+ Play</div>
+          <div style={{ fontSize: 12, color: "var(--text-faint)" }}>
+            Chiffre l’URL Firebase avec le code à 8 caractères : le site ne la débloque qu’après saisie du bon code
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={config.includeFirebaseUrlInPlayQr !== false}
+          className={`pro-connect-switch${config.includeFirebaseUrlInPlayQr !== false ? " is-on" : ""}`}
+          onClick={() => {
+            const nextVal = config.includeFirebaseUrlInPlayQr === false;
+            const saved = saveYtmConnectConfig({ ...config, includeFirebaseUrlInPlayQr: nextVal });
+            setConfig(saved);
+            emitConfigChanged(saved);
+            showToast?.(nextVal ? "URL Firebase incluse et chiffrée dans le QR" : "URL Firebase retirée du QR");
+          }}
         >
           <span className="pro-connect-switch-track">
             <span className="pro-connect-switch-thumb" />

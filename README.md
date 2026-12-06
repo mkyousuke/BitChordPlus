@@ -34,7 +34,7 @@
 ## Repository Layout (GPL-3.0 Monorepo)
 
 - **`app/` · `shared/` · `sharedUi/` · `wearos/` · `tv/`** : Android application (BitChord fork, **v1.25**).
-- **[`desktop/`](desktop/)** : Standalone Desktop application for **Windows (`.exe`) & macOS Apple Silicon (`.app`/`.zip`)** (**v4.2.2**, React + Vite + Node.js server + WebView2 / WKWebView).
+- **[`desktop/`](desktop/)** : Standalone Desktop application for **Windows (`.exe`) & macOS Apple Silicon (`.app`/`.zip`)** (**v4.3.0**, React + Vite + Node.js server + WebView2 / WKWebView).
 - **[`firebase-database.rules.json`](firebase-database.rules.json)** : Official Firebase Realtime Database security rules template to import into your Firebase project.
 
 ---
@@ -53,7 +53,7 @@
 
 ##### Ecosystem, Connect & Cloud
 - **BitChord+ Connect (PC / macOS ↔ Android)** — Real-time bidirectional playback control, shared queue syncing, live status mirroring, and exact track & timestamp handoff between devices.
-- **BitChord+ Play (SharePlay & Android Auto QR Car Jam)** — Zero-account collaborative playback right from **Android Auto** or the mobile player: scan the live QR code (displayed straight on the car screen), browse/search YouTube Music via the Web App (`docs/play/`) or natively inside BitChord+ (with auto-detected deep links & a persistent **BitChord+ Play** banner), and control/queue tracks on the Host speaker with automatic 1-hour inactivity eviction.
+- **BitChord+ Play (SharePlay & Android Auto QR Car Jam)** — Zero-account collaborative playback right from **Android Auto**, the **Android player**, and **Windows Desktop**: scan the live QR code (with optional **AES-GCM 8-character code unlock**), browse/search YouTube Music via the Web App (`https://mkyousuke.github.io/BitChordPlus/play/`) or natively inside BitChord+ (with auto-detected deep links & a persistent **BitChord+ Play** banner), and control/queue tracks on the Host speaker with automatic 1-hour inactivity eviction.
 - **Firebase Auth & Cloud Sync** — Email/Password Firebase security (`auth != null`), automatic Cloud Replay backups, **real-time bidirectional Library Sync** (pins, folders, & recency across PC and Android), and unified **PC + Mobile Replay stats**.
 - **Onboarding & Auto-Updates** — First-install wizard introducing key features & Firebase setup, plus automatic GitHub update alerts (BitChord+ & upstream BitChord).
 - **4 Consistent Languages** — Full English, French, Spanish, and Portuguese UI across both Android and Desktop (including localized YouTube Music `hl` shelves).
@@ -173,7 +173,7 @@ Follow these 5 simple steps:
 <a href="https://github.com/mkyousuke/BitChordPlus/releases" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/android/cozy.svg" alt="Download BitChord+ Releases" height="55"/></a>
 
 - **Android (APK)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`v1.25`)
-- **Windows (Standalone `.exe`) & macOS Apple Silicon (`.zip`)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`desktop-v4.2.2`)
+- **Windows (Standalone `.exe`) & macOS Apple Silicon (`.zip`)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`desktop-v4.3.0`)
 
 </div>
 

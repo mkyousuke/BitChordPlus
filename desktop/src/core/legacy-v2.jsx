@@ -2,7 +2,14 @@ import * as h from "react";
 import * as Ji from "react";
 import { createPortal } from "react-dom";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import { AppContext, filterValidArtists, formatArtists } from "./app-context.js";
+import {
+  AppContext,
+  filterValidArtists,
+  formatArtists,
+  normalizeFirebaseArray,
+  resolveAndOpenAlbum,
+  resolveAndOpenArtist,
+} from "./app-context.js";
 import { audioEngine } from "./audio-pro.js";
 import { AudioVisualizer, MiniSpectrum, VISUALIZER_MODES } from "../features/AudioVisualizer.jsx";
 import { SleepTimerMenu } from "../features/SleepTimerMenu.jsx";
@@ -71,6 +78,13 @@ import {
   usePlaylistFolders,
 } from "../features/PlaylistFolders.jsx";
 import { YTMConnectButton } from "../features/YTMConnect.jsx";
+import {
+  BitChordPlayBanner,
+  BitChordPlayBridgeSync,
+  BitChordPlayModal,
+  bitChordPlayEngine,
+  useBitChordPlay,
+} from "../features/BitChordPlay.jsx";
 import { AppleMotionVideo } from "../features/AppleMotionVideo.jsx";
 const TrackCreditsModal = h.lazy(() =>
   import("../features/TrackCreditsModal.jsx").then((m) => ({ default: m.TrackCreditsModal })),
@@ -1207,14 +1221,42 @@ const Ya = {
         setConnectTargetState(normalized);
       }, []),
       remoteRaw = connectTarget === "phone" ? connectRemoteState?.state : null,
+      playSnap = useBitChordPlay(),
+      isPlayGuest = Boolean(playSnap.active && playSnap.role === "GUEST"),
+      [remoteMetaMap, setRemoteMetaMap] = h.useState({}),
+      remoteMetaPendingRef = h.useRef(new Set()),
+      hydratedUserPlayedRef = h.useRef(!1),
+      hydratedLastTsRef = h.useRef(0),
+      hydratedLastSigRef = h.useRef(""),
+      enrichTrackMeta = (tr) => {
+        if (!tr || !tr.id) return tr;
+        const meta = remoteMetaMap[tr.id];
+        if (!meta) return tr;
+        const nextArtists =
+          Array.isArray(tr.artists) && tr.artists.length > 0
+            ? tr.artists.map((a, idx) =>
+                idx === 0 && !a.id && meta.artistId ? { ...a, id: meta.artistId } : a,
+              )
+            : meta.artistName
+              ? [{ name: meta.artistName, id: meta.artistId || null }]
+              : tr.artists;
+        const albName = (tr.album && tr.album.name) || meta.albumName || "";
+        const albId = (tr.album && tr.album.id) || meta.albumId || null;
+        return {
+          ...tr,
+          artists: nextArtists,
+          album: albName || albId ? { name: albName, id: albId } : null,
+        };
+      },
       isRemoteMirror = Boolean(
-        connectTarget === "phone" &&
+        !isPlayGuest &&
+          connectTarget === "phone" &&
           remoteRaw &&
-          (remoteRaw.videoId || (Array.isArray(remoteRaw.queue) && remoteRaw.queue.length > 0)),
+          (remoteRaw.videoId || normalizeFirebaseArray(remoteRaw.queue).length > 0),
       ),
       mirroredQueue = h.useMemo(() => {
         if (!isRemoteMirror) return [];
-        const rawList = Array.isArray(remoteRaw.queue) ? remoteRaw.queue : [];
+        const rawList = normalizeFirebaseArray(remoteRaw.queue);
         const normalizeRemote = (it) => {
           if (!it) return null;
           const id = String(it.id || it.videoId || "").trim();
@@ -1222,18 +1264,18 @@ const Ya = {
           const art = it.artwork
             ? [{ url: it.artwork, width: 544, height: 544 }]
             : [{ url: `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`, width: 480, height: 360 }];
-          return {
+          return enrichTrackMeta({
             id,
             title: it.title || "YouTube Music",
             artists: String(it.artist || "YouTube Music")
               .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)
               .map((s) => s.trim())
               .filter(Boolean)
-              .map((name) => ({ name, id: null })),
-            album: it.album ? { name: it.album, id: null } : null,
+              .map((name, idx) => ({ name, id: idx === 0 && it.artistId ? it.artistId : null })),
+            album: it.album || it.albumId ? { name: it.album || "", id: it.albumId || null } : null,
             duration: Math.max(0, Number(it.duration || 0)),
             thumbs: art,
-          };
+          });
         };
         const list = rawList.map(normalizeRemote).filter(Boolean);
         if (list.length > 0) return list;
@@ -1242,14 +1284,16 @@ const Ya = {
             id: remoteRaw.videoId,
             title: remoteRaw.title,
             artist: remoteRaw.artist,
+            artistId: remoteRaw.artistId,
             album: remoteRaw.album,
+            albumId: remoteRaw.albumId,
             artwork: remoteRaw.artwork,
             duration: remoteRaw.duration,
           });
           return single ? [single] : [];
         }
         return [];
-      }, [isRemoteMirror, remoteRaw]),
+      }, [isRemoteMirror, remoteRaw, remoteMetaMap]),
       mirroredQueueIndex = h.useMemo(() => {
         if (!isRemoteMirror || mirroredQueue.length === 0) return -1;
         const idx = Math.max(0, Math.min(mirroredQueue.length - 1, Number(remoteRaw?.queueIndex || 0)));
@@ -1272,19 +1316,23 @@ const Ya = {
               .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)
               .map((s) => s.trim())
               .filter(Boolean)
-              .map((name) => ({ name, id: null }))
+              .map((name, idx) => ({
+                name,
+                id: idx === 0 ? remoteRaw?.artistId || qItem?.artists?.[0]?.id || null : qItem?.artists?.[idx]?.id || null,
+              }))
           : qItem?.artists || [];
-        return {
+        return enrichTrackMeta({
           id,
           title: remoteRaw?.title || qItem?.title || "YouTube Music",
           artists,
-          album: remoteRaw?.album
-            ? { name: remoteRaw.album, id: null }
-            : qItem?.album || null,
+          album:
+            remoteRaw?.album || remoteRaw?.albumId
+              ? { name: remoteRaw?.album || qItem?.album?.name || "", id: remoteRaw?.albumId || qItem?.album?.id || null }
+              : qItem?.album || null,
           duration: Math.max(0, Number(remoteRaw?.duration || qItem?.duration || 0)),
           thumbs: art,
-        };
-      }, [isRemoteMirror, mirroredQueue, mirroredQueueIndex, remoteRaw]),
+        });
+      }, [isRemoteMirror, mirroredQueue, mirroredQueueIndex, remoteRaw, remoteMetaMap]),
       mirroredRepeat = isRemoteMirror ? String(remoteRaw?.repeat || "off") : I,
       mirroredShuffle = isRemoteMirror ? Boolean(remoteRaw?.shuffleOn) : pe,
       computeRemoteTimeSec = (st) => {
@@ -1313,13 +1361,114 @@ const Ya = {
           muted: volPct <= 0,
         };
       }, [isRemoteMirror, remoteRaw, mirroredCurrentTrack, ye]),
-      activeQueue = isRemoteMirror ? mirroredQueue : _,
-      activeQueueIndex = isRemoteMirror ? mirroredQueueIndex : se,
-      activeCurrentTrack = isRemoteMirror ? mirroredCurrentTrack : H,
-      activePlayback = isRemoteMirror ? mirroredPlayback : ye;
+      playGuestQueue = h.useMemo(() => {
+        if (!isPlayGuest) return [];
+        return normalizeFirebaseArray(playSnap.queue)
+          .map((it) => {
+            const id = String(it.videoId || it.id || "").trim();
+            if (!id) return null;
+            return enrichTrackMeta({
+              id,
+              title: it.title || "Titre",
+              artists: [{ name: it.artist || "YouTube Music", id: it.artistId || null }],
+              album: it.album || it.albumId ? { name: it.album || "", id: it.albumId || null } : null,
+              duration: Math.max(0, Number(it.duration || 0)),
+              thumbs: it.thumbnailUrl
+                ? [{ url: it.thumbnailUrl, width: 544, height: 544 }]
+                : [{ url: `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`, width: 480, height: 360 }],
+            });
+          })
+          .filter(Boolean);
+      }, [isPlayGuest, playSnap.queue, remoteMetaMap]),
+      playGuestTrack = h.useMemo(() => {
+        if (!isPlayGuest) return null;
+        const np = playSnap.nowPlaying;
+        if (!np || (!np.videoId && !np.title)) return playGuestQueue[0] || null;
+        const id = String(np.videoId || np.id || "").trim();
+        return enrichTrackMeta({
+          id,
+          title: np.title || "Titre",
+          artists: [{ name: np.artist || "YouTube Music", id: np.artistId || null }],
+          album: np.album || np.albumId ? { name: np.album || "", id: np.albumId || null } : null,
+          duration: Math.max(0, Number(np.duration || 0)),
+          thumbs: np.thumbnailUrl
+            ? [{ url: np.thumbnailUrl, width: 544, height: 544 }]
+            : id
+              ? [{ url: `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`, width: 480, height: 360 }]
+              : [],
+        });
+      }, [isPlayGuest, playSnap.nowPlaying, playGuestQueue, remoteMetaMap]),
+      enrichedLocalTrack = h.useMemo(() => enrichTrackMeta(H), [H, remoteMetaMap]),
+      enrichedLocalQueue = h.useMemo(() => _.map(enrichTrackMeta), [_, remoteMetaMap]),
+      activeQueue = isPlayGuest ? playGuestQueue : isRemoteMirror ? mirroredQueue : enrichedLocalQueue,
+      activeQueueIndex = isPlayGuest
+        ? playGuestQueue.findIndex((t) => t.id === (playGuestTrack && playGuestTrack.id)) >= 0
+          ? playGuestQueue.findIndex((t) => t.id === (playGuestTrack && playGuestTrack.id))
+          : playGuestQueue.length > 0
+            ? 0
+            : -1
+        : isRemoteMirror
+          ? mirroredQueueIndex
+          : se,
+      activeCurrentTrack = isPlayGuest ? playGuestTrack : isRemoteMirror ? mirroredCurrentTrack : enrichedLocalTrack,
+      activePlayback = isPlayGuest
+        ? {
+            playing: Boolean(playSnap.nowPlaying?.isPlaying),
+            buffering: !1,
+            position: 0,
+            duration: Math.max(0, Number(playGuestTrack?.duration || 0)),
+            volume: ye.volume,
+            muted: ye.muted,
+          }
+        : isRemoteMirror
+          ? mirroredPlayback
+          : ye;
       h.useEffect(() => {
         syncPlayerMediaTrack(activeCurrentTrack?.id || "");
       }, [activeCurrentTrack?.id]);
+      h.useEffect(() => {
+        const tr = activeCurrentTrack;
+        const id = tr?.id;
+        if (!id) return;
+        const needsArtistId = !tr.artists?.some((a) => a?.id);
+        const needsAlbumId = !tr.album?.id;
+        if (!needsArtistId && !needsAlbumId) return;
+        if (remoteMetaPendingRef.current.has(id) || remoteMetaMap[id]?.resolved) return;
+        remoteMetaPendingRef.current.add(id);
+        let cancelled = !1;
+        const firstArtist = filterValidArtists(tr.artists)[0]?.name || "";
+        const q =
+          [tr.title, firstArtist && firstArtist !== "YouTube Music" ? firstArtist : ""]
+            .filter(Boolean)
+            .join(" ")
+            .trim() || id;
+        Pe(`/api/search?q=${encodeURIComponent(q)}`)
+          .then((res) => {
+            if (cancelled) return;
+            const tracks = Array.isArray(res?.tracks) ? res.tracks : [];
+            const normTitle = String(tr.title || "").trim().toLowerCase();
+            const match =
+              tracks.find((t) => t?.id === id) ||
+              tracks.find((t) => String(t?.title || "").trim().toLowerCase() === normTitle) ||
+              tracks[0] ||
+              null;
+            const artistId = match?.artists?.[0]?.id || res?.artists?.[0]?.target?.id || null;
+            const albumId = match?.album?.id || res?.albums?.[0]?.target?.id || null;
+            const albumName = match?.album?.name || tr.album?.name || "";
+            const artistName = match?.artists?.[0]?.name || firstArtist || "";
+            setRemoteMetaMap((prev) => ({
+              ...prev,
+              [id]: { artistId, albumId, albumName, artistName, resolved: !0 },
+            }));
+          })
+          .catch(() => {})
+          .finally(() => {
+            remoteMetaPendingRef.current.delete(id);
+          });
+        return () => {
+          cancelled = !0;
+        };
+      }, [activeCurrentTrack?.id, Pe]);
       const
       activeRepeat = isRemoteMirror ? mirroredRepeat : I,
       activeShuffleOn = isRemoteMirror ? mirroredShuffle : pe,
@@ -1347,7 +1496,7 @@ const Ya = {
               ? { ...prev, state: { ...prev.state, currentTime: Math.round(clamped), lastUpdated: Date.now() } }
               : prev,
           );
-          connectPhoneBridgeRef.current?.sendCommand("SEEK", { seconds: Math.round(clamped) });
+          connectPhoneBridgeRef.current?.sendCommand("SEEK", { value: Math.round(clamped), seconds: Math.round(clamped) });
           return;
         }
         nt.seekTo(sec);
@@ -1360,7 +1509,7 @@ const Ya = {
           setConnectRemoteState((prev) =>
             prev?.state ? { ...prev, state: { ...prev.state, volume: pct } } : prev,
           );
-          connectPhoneBridgeRef.current?.sendCommand("SET_VOLUME", { volume: pct });
+          connectPhoneBridgeRef.current?.sendCommand("SET_VOLUME", { value: pct, volume: pct });
           return;
         }
         nt.setVolume(vol01);
@@ -1373,7 +1522,7 @@ const Ya = {
           setConnectRemoteState((prev) =>
             prev?.state ? { ...prev, state: { ...prev.state, volume: nextPct } } : prev,
           );
-          connectPhoneBridgeRef.current?.sendCommand("SET_VOLUME", { volume: nextPct });
+          connectPhoneBridgeRef.current?.sendCommand("SET_VOLUME", { value: nextPct, volume: nextPct });
           return;
         }
         nt.toggleMute();
@@ -1698,10 +1847,68 @@ const Ya = {
       oa = h.useRef(-1),
       Na = h.useRef(-1),
       Jl = h.useRef(-1),
+      hydrateInitialConnectTrack = h.useCallback((snap) => {
+        if (!snap || !snap.videoId || hydratedUserPlayedRef.current) return;
+        const pb = nt.getSnapshot();
+        if (pb.playing || pb.buffering || nt.audio?.getAttribute("src")) return;
+        const ts = Number(snap.lastUpdated || 0);
+        const sig = `${snap.videoId}:${ts}`;
+        if (sig === hydratedLastSigRef.current || (ts > 0 && hydratedLastTsRef.current > 0 && ts < hydratedLastTsRef.current)) return;
+        const rawList = normalizeFirebaseArray(snap.queue);
+        const toTrack = (it) => {
+          if (!it) return null;
+          const id = String(it.id || it.videoId || "").trim();
+          if (!id) return null;
+          return {
+            id,
+            title: it.title || "YouTube Music",
+            artists: String(it.artist || "YouTube Music")
+              .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((name, idx) => ({ name, id: idx === 0 && it.artistId ? it.artistId : null })),
+            album: it.album || it.albumId ? { name: it.album || "", id: it.albumId || null } : null,
+            duration: Math.max(0, Number(it.duration || 0)),
+            thumbs: it.artwork
+              ? [{ url: it.artwork, width: 544, height: 544 }]
+              : [{ url: `https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg`, width: 480, height: 360 }],
+          };
+        };
+        let q = rawList.map(toTrack).filter(Boolean);
+        let idx = q.findIndex((t) => t.id === snap.videoId);
+        if (idx < 0) {
+          const single = toTrack({
+            id: snap.videoId,
+            title: snap.title,
+            artist: snap.artist,
+            artistId: snap.artistId,
+            album: snap.album,
+            albumId: snap.albumId,
+            artwork: snap.artwork,
+            duration: snap.duration,
+          });
+          if (single) {
+            q = [single, ...q];
+            idx = 0;
+          }
+        }
+        if (q.length === 0 || idx < 0) return;
+        hydratedLastTsRef.current = ts;
+        hydratedLastSigRef.current = sig;
+        ue(q);
+        P(idx);
+        nt.cueTrack?.(q[idx], Number(snap.currentTime || 0));
+      }, []),
       tt = h.useCallback(
         (d, T, opts) => {
           const v = d[T];
           if (!v) return;
+          if (bitChordPlayEngine.isGuest && !opts?.forceLocal) {
+            bitChordPlayEngine.sendTrackCommand("play_now", v);
+            Ue("Envoyé sur BitChord+ Play");
+            return;
+          }
+          hydratedUserPlayedRef.current = !0;
           if (opts?.resetShuffle) {
             de.current = null;
             Te(!1);
@@ -2277,6 +2484,10 @@ const Ya = {
       });
     $e.current = { queue: _, queueIndex: se, repeat: I, autoplay: j.autoplay };
     const fa = h.useCallback((rawOpts) => {
+        if (bitChordPlayEngine.isGuest) {
+          bitChordPlayEngine.sendControl("next");
+          return;
+        }
         if (connectTargetRef.current === "phone" && connectPhoneBridgeRef.current?.sendCommand) {
           const cur = activeControlRef.current;
           if (cur?.isRemoteMirror && cur.activeQueue.length > 0 && cur.activeQueueIndex + 1 < cur.activeQueue.length) {
@@ -2345,6 +2556,10 @@ const Ya = {
         }
       }, [Pe, tt]),
       da = h.useCallback(() => {
+        if (bitChordPlayEngine.isGuest) {
+          bitChordPlayEngine.sendControl("prev");
+          return;
+        }
         if (connectTargetRef.current === "phone" && connectPhoneBridgeRef.current?.sendCommand) {
           const cur = activeControlRef.current;
           const tSec = cur?.isRemoteMirror ? computeRemoteTimeSec(cur.remoteRaw) : 0;
@@ -2409,6 +2624,11 @@ const Ya = {
       }, [fa, da]));
     const fi = h.useCallback(
         (d) => {
+          if (bitChordPlayEngine.isGuest) {
+            bitChordPlayEngine.sendTrackCommand("enqueue", d);
+            Ue("Ajouté à la file BitChord+ Play");
+            return;
+          }
           if (connectTargetRef.current === "phone" && connectPhoneBridgeRef.current?.enqueueTrack) {
             connectPhoneBridgeRef.current.enqueueTrack(d);
             setConnectRemoteState((prev) =>
@@ -2418,12 +2638,14 @@ const Ya = {
                     state: {
                       ...prev.state,
                       queue: [
-                        ...(Array.isArray(prev.state.queue) ? prev.state.queue : []),
+                        ...normalizeFirebaseArray(prev.state.queue),
                         {
                           id: d.id,
                           title: d.title,
                           artist: formatArtists(d.artists, "YouTube Music"),
+                          artistId: d.artists?.[0]?.id || "",
                           album: d.album?.name || "",
+                          albumId: d.album?.id || "",
                           artwork: $t(d.thumbs, 300) || "",
                           duration: Math.max(0, Math.round(Number(d.duration || 0))),
                         },
@@ -2447,17 +2669,24 @@ const Ya = {
       ),
       Pl = h.useCallback(
         (d) => {
+          if (bitChordPlayEngine.isGuest) {
+            bitChordPlayEngine.sendTrackCommand("play_next", d);
+            Ue("À suivre sur BitChord+ Play");
+            return;
+          }
           if (connectTargetRef.current === "phone" && connectPhoneBridgeRef.current?.playNextTrack) {
             connectPhoneBridgeRef.current.playNextTrack(d);
             setConnectRemoteState((prev) => {
               if (!prev?.state) return prev;
-              const q = [...(Array.isArray(prev.state.queue) ? prev.state.queue : [])];
+              const q = [...normalizeFirebaseArray(prev.state.queue)];
               const idx = Math.max(0, (Number(prev.state.queueIndex) || 0) + 1);
               q.splice(idx, 0, {
                 id: d.id,
                 title: d.title,
                 artist: formatArtists(d.artists, "YouTube Music"),
+                artistId: d.artists?.[0]?.id || "",
                 album: d.album?.name || "",
+                albumId: d.album?.id || "",
                 artwork: $t(d.thumbs, 300) || "",
                 duration: Math.max(0, Math.round(Number(d.duration || 0))),
               });
@@ -2609,6 +2838,10 @@ const Ya = {
         [tt, _, ls],
       ),
       di = h.useCallback(() => {
+        if (bitChordPlayEngine.isGuest) {
+          bitChordPlayEngine.sendControl("toggle_play");
+          return;
+        }
         if (connectTargetRef.current === "phone") {
           const bridge = connectPhoneBridgeRef.current;
           if (!bridge?.sendCommand) {
@@ -3560,6 +3793,7 @@ const Ya = {
       connectRemoteState,
       setConnectRemoteState,
       isRemoteMirror,
+      hydrateInitialConnectTrack,
       eqOpen: proEqOpen,
       setEqOpen: setProEqOpen,
       creditsTrack,
@@ -3594,7 +3828,7 @@ function bt() {
   if (!c) throw new Error("useApp doit être utilisé dans AppProvider");
   return c;
 }
-const Ps = "4.2.1",
+const Ps = "4.3.0",
   R0 = ({ size: c = 16 }) =>
     i.jsxs("svg", {
       width: c,
@@ -4982,26 +5216,43 @@ const Ps = "4.2.1",
                     }),
                   ],
                 }),
-              (se.artists.some((te) => te.id) ||
-                ((ie = se.album) == null ? void 0 : ie.id)) &&
+              (filterValidArtists(se.artists).length > 0 ||
+                (se.album && (se.album.id || se.album.name)) ||
+                se.id) &&
                 i.jsx("div", { className: "ctx-sep" }),
-              se.artists.find((te) => te.id) &&
+              (() => {
+                const firstArt = filterValidArtists(se.artists)[0] || null;
+                return (
+                  firstArt &&
+                  (firstArt.id || (firstArt.name && firstArt.name !== "YouTube Music")) &&
+                  i.jsxs("button", {
+                    type: "button",
+                    className: "ctx-item",
+                    onClick: () => {
+                      H();
+                      resolveAndOpenArtist({
+                        artist: firstArt,
+                        openTarget: m,
+                        apiFetch: ctxApiFetch,
+                        showToast: ye,
+                      });
+                    },
+                    children: [i.jsx(ei, { size: 15 }), "Aller à l’artiste"],
+                  })
+                );
+              })(),
+              ((se.album && (se.album.id || se.album.name)) || se.id) &&
                 i.jsxs("button", {
                   type: "button",
                   className: "ctx-item",
                   onClick: () => {
-                    const te = se.artists.find((Ce) => Ce.id);
-                    (te != null && te.id && m({ kind: "artist", id: te.id }),
-                      H());
-                  },
-                  children: [i.jsx(ei, { size: 15 }), "Aller à l’artiste"],
-                }),
-              ((ve = se.album) == null ? void 0 : ve.id) &&
-                i.jsxs("button", {
-                  type: "button",
-                  className: "ctx-item",
-                  onClick: () => {
-                    (m({ kind: "album", id: se.album.id }), H());
+                    H();
+                    resolveAndOpenAlbum({
+                      track: se,
+                      openTarget: m,
+                      apiFetch: ctxApiFetch,
+                      showToast: ye,
+                    });
                   },
                   children: [i.jsx(df, { size: 15 }), "Aller à l’album"],
                 }),
@@ -6355,7 +6606,7 @@ const Rv = ({ centeredOverride: c }) => {
         });
   },
   li = ({ artists: c, fallback: f = "" }) => {
-    const { openTarget: y } = bt();
+    const { openTarget: y, apiFetch: liApiFetch, showToast: liToast } = bt();
     const cleanList = filterValidArtists(c);
     return cleanList.length === 0
       ? f
@@ -6368,20 +6619,30 @@ const Rv = ({ centeredOverride: c }) => {
               {
                 children: [
                   b > 0 && i.jsx("span", { children: " & " }),
-                  o.id
+                  o.id || (o.name && o.name !== "YouTube Music" && o.name !== "BitChord+")
                     ? i.jsx("span", {
                         className: "inline-link",
                         role: "link",
                         tabIndex: 0,
                         onClick: (C) => {
                           (C.stopPropagation(),
-                            y({ kind: "artist", id: o.id }));
+                            resolveAndOpenArtist({
+                              artist: o,
+                              openTarget: y,
+                              apiFetch: liApiFetch,
+                              showToast: liToast,
+                            }));
                         },
                         onKeyDown: (C) => {
                           (C.key === "Enter" || C.key === " ") &&
                             (C.preventDefault(),
                             C.stopPropagation(),
-                            y({ kind: "artist", id: o.id }));
+                            resolveAndOpenArtist({
+                              artist: o,
+                              openTarget: y,
+                              apiFetch: liApiFetch,
+                              showToast: liToast,
+                            }));
                         },
                         children: o.name,
                       })
@@ -7370,6 +7631,7 @@ const ty = ({
         seekPlayback,
         setPlaybackVolume,
         togglePlaybackMute,
+        isRemoteMirror,
       } = bt(),
       O = ti(w.presetId),
       H = O.id === "apple-music",
@@ -7396,7 +7658,7 @@ const ty = ({
         active: Boolean(m && c && !faithfulPlayer),
       }),
       fsVideo = useTrackVideo(c, {
-        active: Boolean(m && c && !faithfulPlayer),
+        active: Boolean(m && c && !faithfulPlayer && !isRemoteMirror),
         autoPlayVideos: w.preferSongOverVideo === !1 && w.autoPlayVideos !== !1,
       }),
       Ee = h.useRef(null),
@@ -7542,37 +7804,35 @@ const ty = ({
               zIndex: 40,
             },
             children: [
-              i.jsxs("button", {
-                type: "button",
-                className: "ctx-item",
-                disabled: !fsVideo.hasVideo,
-                style: {
-                  justifyContent: "space-between",
-                  opacity: fsVideo.hasVideo ? 1 : 0.38,
-                  cursor: fsVideo.hasVideo ? "pointer" : "not-allowed",
-                  color: fsVideo.isVideoMode ? "var(--accent)" : void 0,
-                  fontWeight: fsVideo.isVideoMode ? 600 : 400,
-                },
-                onClick: () => {
-                  if (!fsVideo.hasVideo) return;
-                  (fsVideo.toggleVideoMode(), Se(!1));
-                },
-                children: [
-                  i.jsxs("span", {
-                    style: { display: "inline-flex", alignItems: "center", gap: 10 },
-                    children: [
-                      i.jsx(ProFilm, { size: 15 }),
-                      fsVideo.isVideoMode ? "Passer à l’audio" : "Passer à la vidéo",
-                    ],
-                  }),
-                  !fsVideo.hasVideo &&
-                    i.jsx("span", {
-                      style: { fontSize: 11, opacity: 0.72 },
-                      children: fsVideo.loading ? "…" : "Indisponible",
+              (fsVideo.hasVideo || fsVideo.isVideoMode) &&
+                !isRemoteMirror &&
+                i.jsxs(i.Fragment, {
+                  children: [
+                    i.jsxs("button", {
+                      type: "button",
+                      className: "ctx-item",
+                      style: {
+                        justifyContent: "space-between",
+                        color: fsVideo.isVideoMode ? "var(--accent)" : void 0,
+                        fontWeight: fsVideo.isVideoMode ? 600 : 400,
+                      },
+                      onClick: () => {
+                        fsVideo.toggleVideoMode();
+                        Se(!1);
+                      },
+                      children: [
+                        i.jsxs("span", {
+                          style: { display: "inline-flex", alignItems: "center", gap: 10 },
+                          children: [
+                            i.jsx(ProFilm, { size: 15 }),
+                            fsVideo.isVideoMode ? "Passer à l’audio" : "Passer à la vidéo",
+                          ],
+                        }),
+                      ],
                     }),
-                ],
-              }),
-              i.jsx("div", { className: "ctx-sep" }),
+                    i.jsx("div", { className: "ctx-sep" }),
+                  ],
+                }),
               se.length > 0 &&
                 i.jsxs(i.Fragment, {
                   children: [
@@ -7893,6 +8153,9 @@ const ty = ({
                                       onPrev: B,
                                       onNext: C,
                                       onSeek: (sec) => seekPlayback(sec),
+                                      onError: () => {
+                                        fsVideo.exitVideoMode?.();
+                                      },
                                     }),
                                   showFsCanvas &&
                                     i.jsx(SpotifyCanvasVideo, {
@@ -8467,6 +8730,9 @@ const ty = ({
         togglePlaybackMute,
         isRemoteMirror,
         connectRemoteState,
+        openTarget: lvOpenTarget,
+        apiFetch: lvApiFetch,
+        showToast: lvShowToast,
       } = bt(),
       P =
         ti(ue.presetId).chrome.playerBar === "docked" &&
@@ -8631,6 +8897,40 @@ const ty = ({
                                 fallback: "BitChord+",
                               })
                             : "Choisissez un titre",
+                          c &&
+                            c.album &&
+                            c.album.name &&
+                            i.jsxs("span", {
+                              children: [
+                                " · ",
+                                i.jsx("span", {
+                                  className: "inline-link",
+                                  role: "link",
+                                  tabIndex: 0,
+                                  onClick: (Q) => {
+                                    Q.stopPropagation();
+                                    resolveAndOpenAlbum({
+                                      track: c,
+                                      openTarget: lvOpenTarget,
+                                      apiFetch: lvApiFetch,
+                                      showToast: lvShowToast,
+                                    });
+                                  },
+                                  onKeyDown: (Q) => {
+                                    (Q.key === "Enter" || Q.key === " ") &&
+                                      (Q.preventDefault(),
+                                      Q.stopPropagation(),
+                                      resolveAndOpenAlbum({
+                                        track: c,
+                                        openTarget: lvOpenTarget,
+                                        apiFetch: lvApiFetch,
+                                        showToast: lvShowToast,
+                                      }));
+                                  },
+                                  children: c.album.name,
+                                }),
+                              ],
+                            }),
                           isRemoteMirror &&
                             i.jsxs("span", {
                               className: "bar-remote-badge",
@@ -9024,6 +9324,40 @@ const ty = ({
                               fallback: "BitChord+",
                             })
                           : "Choisissez un titre sur Accueil ou Rechercher",
+                        c &&
+                          c.album &&
+                          c.album.name &&
+                          i.jsxs("span", {
+                            children: [
+                              " · ",
+                              i.jsx("span", {
+                                className: "inline-link",
+                                role: "link",
+                                tabIndex: 0,
+                                onClick: (Q) => {
+                                  Q.stopPropagation();
+                                  resolveAndOpenAlbum({
+                                    track: c,
+                                    openTarget: lvOpenTarget,
+                                    apiFetch: lvApiFetch,
+                                    showToast: lvShowToast,
+                                  });
+                                },
+                                onKeyDown: (Q) => {
+                                  (Q.key === "Enter" || Q.key === " ") &&
+                                    (Q.preventDefault(),
+                                    Q.stopPropagation(),
+                                    resolveAndOpenAlbum({
+                                      track: c,
+                                      openTarget: lvOpenTarget,
+                                      apiFetch: lvApiFetch,
+                                      showToast: lvShowToast,
+                                    }));
+                                },
+                                children: c.album.name,
+                              }),
+                            ],
+                          }),
                         isRemoteMirror &&
                           i.jsxs("span", {
                             className: "bar-remote-badge",
@@ -15208,7 +15542,7 @@ const Fv = ({ size: c = 16 }) =>
         Math.max(210, Math.min(460, Number(Wn("sidebar_w", 280)) || 280)),
       ),
       rightWidthRef = Ji.useRef(
-        Math.max(280, Math.min(480, Number(Wn("queue_w", 372)) || 372)),
+        Math.max(300, Math.min(396, Number(Wn("queue_w", 372)) || 372)),
       );
     Ji.useEffect(() => {
       const root = document.documentElement;
@@ -15244,7 +15578,7 @@ const Fv = ({ size: c = 16 }) =>
                 document.documentElement.style.setProperty("--sidebar-w", `${clamped}px`);
               }
             } else {
-              const clamped = Math.max(280, Math.min(480, Math.round(pendingW)));
+              const clamped = Math.max(300, Math.min(396, Math.round(pendingW)));
               rightWidthRef.current = clamped;
               document.documentElement.style.setProperty("--right-panel-w", `${clamped}px`);
             }
@@ -15371,6 +15705,7 @@ const Fv = ({ size: c = 16 }) =>
             i.jsxs("div", {
               className: "app-content-col",
               children: [
+                i.jsx(BitChordPlayBanner, {}),
                 i.jsx("main", {
                   className: "page-scroll bc-scroll",
                   children: i.jsx(h.Suspense, { fallback: null, children: w() }),
@@ -15397,6 +15732,8 @@ const Fv = ({ size: c = 16 }) =>
         i.jsx(Hv, {}),
         i.jsx(Tv, {}),
         i.jsx(PlayerTrackMenu, {}),
+        i.jsx(BitChordPlayBridgeSync, {}),
+        i.jsx(BitChordPlayModal, {}),
         i.jsx(ConfirmModal, { dialog: confirmDialog, onResolve: resolveConfirm }),
         i.jsxs(h.Suspense, {
           fallback: null,

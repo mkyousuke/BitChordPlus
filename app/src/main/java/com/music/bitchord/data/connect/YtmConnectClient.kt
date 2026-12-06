@@ -62,7 +62,9 @@ data class YtmQueueTrack(
     val id: String = "",
     val title: String = "",
     val artist: String = "",
+    val artistId: String = "",
     val album: String = "",
+    val albumId: String = "",
     val artwork: String = "",
     val duration: Int = 0,
 ) {
@@ -73,11 +75,13 @@ data class YtmQueueTrack(
             videoId = cleanId,
             title = title.ifBlank { "YouTube Music" },
             artist = artist.ifBlank { "YouTube Music" },
+            artistId = artistId.takeIf { it.isNotBlank() },
             thumbnailUrl = artwork.ifBlank {
                 if (cleanId.isNotBlank()) "https://i.ytimg.com/vi/$cleanId/hqdefault.jpg" else null
             },
             durationText = durationStr,
             albumName = album.takeIf { it.isNotBlank() },
+            albumId = albumId.takeIf { it.isNotBlank() },
         )
     }
 }
@@ -93,7 +97,9 @@ data class LocalHandoffSnapshot(
 data class YtmPcState(
     val title: String = "Prêt à diffuser",
     val artist: String = "Sélectionnez un titre sur votre mobile",
+    val artistId: String = "",
     val album: String = "",
+    val albumId: String = "",
     val artwork: String = "",
     val videoId: String = "",
     val currentTime: Int = 0,
@@ -116,9 +122,11 @@ data class YtmPcState(
             videoId = id,
             title = title.ifBlank { "YouTube Music" },
             artist = artist.ifBlank { "YouTube Music" },
+            artistId = artistId.takeIf { it.isNotBlank() },
             thumbnailUrl = artwork.ifBlank { "https://i.ytimg.com/vi/$id/hqdefault.jpg" },
             durationText = durationStr,
             albumName = album.takeIf { it.isNotBlank() },
+            albumId = albumId.takeIf { it.isNotBlank() },
         )
     }
 
@@ -171,7 +179,9 @@ object YtmConnectClient {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sseClient by lazy {
         Http.client.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -544,7 +554,9 @@ object YtmConnectClient {
             id = song.videoId,
             title = song.title,
             artist = song.artist,
+            artistId = song.artistId.orEmpty(),
             album = song.albumName.orEmpty(),
+            albumId = song.albumId.orEmpty(),
             artwork = artwork,
             duration = durationSec,
         )
@@ -554,7 +566,9 @@ object YtmConnectClient {
                     videoId = song.videoId,
                     title = song.title,
                     artist = song.artist,
+                    artistId = song.artistId.orEmpty(),
                     album = song.albumName.orEmpty(),
+                    albumId = song.albumId.orEmpty(),
                     artwork = artwork,
                     currentTime = 0,
                     duration = durationSec,
@@ -573,7 +587,9 @@ object YtmConnectClient {
                 if (!playlistId.isNullOrBlank()) put("playlistId", playlistId)
                 put("title", song.title)
                 put("artist", song.artist)
+                put("artistId", song.artistId.orEmpty())
                 put("album", song.albumName.orEmpty())
+                put("albumId", song.albumId.orEmpty())
                 put("artwork", artwork)
                 put("duration", durationSec)
             },
@@ -611,7 +627,9 @@ object YtmConnectClient {
                 id = s.videoId,
                 title = s.title,
                 artist = s.artist,
+                artistId = s.artistId.orEmpty(),
                 album = s.albumName.orEmpty(),
+                albumId = s.albumId.orEmpty(),
                 artwork = s.thumbnailUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
                     ?: "https://i.ytimg.com/vi/${s.videoId}/hqdefault.jpg",
                 duration = parseDurationSeconds(s.durationText),
@@ -625,7 +643,9 @@ object YtmConnectClient {
                     videoId = selected.videoId,
                     title = selected.title,
                     artist = selected.artist,
+                    artistId = selected.artistId.orEmpty(),
                     album = selected.albumName.orEmpty(),
+                    albumId = selected.albumId.orEmpty(),
                     artwork = artwork,
                     currentTime = startSeconds.coerceAtLeast(0),
                     duration = durationSec,
@@ -644,7 +664,9 @@ object YtmConnectClient {
                     put("id", qt.id)
                     put("title", qt.title)
                     put("artist", qt.artist)
+                    put("artistId", qt.artistId)
                     put("album", qt.album)
+                    put("albumId", qt.albumId)
                     put("artwork", qt.artwork)
                     put("duration", qt.duration)
                 })
@@ -678,7 +700,9 @@ object YtmConnectClient {
                         videoId = qItem.id,
                         title = qItem.title,
                         artist = qItem.artist,
+                        artistId = qItem.artistId,
                         album = qItem.album,
+                        albumId = qItem.albumId,
                         artwork = qItem.artwork,
                         duration = qItem.duration,
                         currentTime = 0,
@@ -796,7 +820,9 @@ object YtmConnectClient {
                 put("videoId", song.videoId)
                 put("title", song.title)
                 put("artist", song.artist)
+                put("artistId", song.artistId.orEmpty())
                 put("album", song.albumName.orEmpty())
+                put("albumId", song.albumId.orEmpty())
                 put("artwork", artwork)
                 put("duration", durationSec)
             },
@@ -947,6 +973,7 @@ object YtmConnectClient {
                 val request = Request.Builder()
                     .url(authedUrl)
                     .header("Accept", "text/event-stream")
+                    .header("Accept-Encoding", "identity")
                     .header("Cache-Control", "no-cache")
                     .build()
                 val call = sseClient.newCall(request)
@@ -1155,7 +1182,9 @@ object YtmConnectClient {
         val obj = buildJsonObject {
             put("title", song?.title ?: "")
             put("artist", song?.artist ?: "")
+            put("artistId", song?.artistId ?: "")
             put("album", song?.albumName ?: "")
+            put("albumId", song?.albumId ?: "")
             put("artwork", song?.thumbnailUrl?.takeIf { it.startsWith("http") } ?: "")
             put("videoId", song?.videoId ?: "")
             put("currentTime", (positionMs / 1000L).toInt().coerceAtLeast(0))
@@ -1174,7 +1203,9 @@ object YtmConnectClient {
                         put("id", s.videoId)
                         put("title", s.title)
                         put("artist", s.artist)
+                        put("artistId", s.artistId ?: "")
                         put("album", s.albumName ?: "")
+                        put("albumId", s.albumId ?: "")
                         put("artwork", s.thumbnailUrl?.takeIf { it.startsWith("http") } ?: "")
                         put("duration", parseDurationSeconds(s.durationText))
                     })
@@ -1238,6 +1269,7 @@ object YtmConnectClient {
                 val request = Request.Builder()
                     .url(authedUrl)
                     .header("Accept", "text/event-stream")
+                    .header("Accept-Encoding", "identity")
                     .header("Cache-Control", "no-cache")
                     .build()
                 val call = sseClient.newCall(request)
@@ -1483,11 +1515,7 @@ object YtmConnectClient {
         _state.update { current ->
             switchedToPc = false
             val base = if (replace) YtmPcState() else current.pcState
-            val parsedQueue = (obj["queue"] as? JsonArray)?.let { arr ->
-                runCatching {
-                    json.decodeFromJsonElement(ListSerializer(YtmQueueTrack.serializer()), arr)
-                }.getOrNull()
-            } ?: base.queue
+            val parsedQueue = parseConnectQueue(obj["queue"]) ?: base.queue
             val next = if (protectTrackEcho) {
                 current.pcState.copy(
                     volume = obj.int("volume") ?: current.pcState.volume,
@@ -1499,7 +1527,9 @@ object YtmConnectClient {
                 YtmPcState(
                     title = obj.str("title") ?: base.title,
                     artist = obj.str("artist") ?: base.artist,
+                    artistId = obj.str("artistId") ?: base.artistId,
                     album = obj.str("album") ?: base.album,
+                    albumId = obj.str("albumId") ?: base.albumId,
                     artwork = obj.str("artwork") ?: base.artwork,
                     videoId = incomingVideoId ?: base.videoId,
                     currentTime = obj.int("currentTime") ?: base.currentTime,
@@ -1546,14 +1576,42 @@ object YtmConnectClient {
         }
     }
 
+    private fun parseConnectQueue(el: JsonElement?): List<YtmQueueTrack>? {
+        return when (el) {
+            is JsonArray -> runCatching {
+                json.decodeFromJsonElement(ListSerializer(YtmQueueTrack.serializer()), el)
+            }.getOrNull()
+            is JsonObject -> runCatching {
+                el.entries
+                    .sortedBy { it.key.toIntOrNull() ?: Int.MAX_VALUE }
+                    .mapNotNull { (_, v) ->
+                        if (v is JsonNull) null
+                        else json.decodeFromJsonElement(YtmQueueTrack.serializer(), v)
+                    }
+            }.getOrNull()
+            else -> null
+        }
+    }
+
     private fun applySingleField(field: String, el: JsonElement) {
         if (field == "queue") {
-            val arr = el as? JsonArray ?: return
-            val parsed = runCatching {
-                json.decodeFromJsonElement(ListSerializer(YtmQueueTrack.serializer()), arr)
-            }.getOrNull() ?: return
+            val parsed = parseConnectQueue(el) ?: return
             _state.update { current ->
                 current.copy(pcState = current.pcState.copy(queue = parsed))
+            }
+            return
+        }
+        if (field.startsWith("queue/")) {
+            val rest = field.removePrefix("queue/")
+            val idxStr = rest.substringBefore('/')
+            val idx = idxStr.toIntOrNull() ?: return
+            val obj = el as? JsonObject ?: return
+            val item = runCatching { json.decodeFromJsonElement(YtmQueueTrack.serializer(), obj) }.getOrNull() ?: return
+            _state.update { current ->
+                val list = current.pcState.queue.toMutableList()
+                if (idx in list.indices) list[idx] = item
+                else if (idx == list.size) list.add(item)
+                current.copy(pcState = current.pcState.copy(queue = list))
             }
             return
         }
@@ -1574,7 +1632,9 @@ object YtmConnectClient {
             val updated = when (field) {
                 "title" -> s.copy(title = prim.content)
                 "artist" -> s.copy(artist = prim.content)
+                "artistId" -> s.copy(artistId = prim.content)
                 "album" -> s.copy(album = prim.content)
+                "albumId" -> s.copy(albumId = prim.content)
                 "artwork" -> s.copy(artwork = prim.content)
                 "videoId" -> s.copy(videoId = prim.content)
                 "currentTime" -> s.copy(currentTime = prim.intOrNull ?: s.currentTime)
@@ -1614,7 +1674,7 @@ object YtmConnectClient {
 
     private val PLAY_PAUSE_ACTIONS = setOf("PLAY", "PAUSE", "TOGGLE_PLAY")
     private val TRACK_CHANGE_ACTIONS = setOf("JUMP_TO", "PLAY_TRACK", "PLAY_QUEUE", "NEXT", "PREV")
-    private val TRACK_ECHO_FIELDS = setOf("videoId", "title", "artist", "album", "artwork", "duration", "queueIndex", "queueOffset")
+    private val TRACK_ECHO_FIELDS = setOf("videoId", "title", "artist", "artistId", "album", "albumId", "artwork", "duration", "queueIndex", "queueOffset")
     private val PHONE_ACTIVATING_ACTIONS = setOf(
         "HANDOFF_TO_PHONE", "PLAY_TRACK", "PLAY_QUEUE", "PLAY", "PAUSE", "TOGGLE_PLAY",
         "NEXT", "PREV", "JUMP_TO", "SEEK", "ADD_TO_QUEUE", "PLAY_NEXT",

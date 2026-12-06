@@ -63,8 +63,9 @@ function scoreVideoFormat(fmt) {
   const mime = String(fmt?.mimeType || "").toLowerCase();
   let score = 0;
   if (mime.includes("video/mp4") && mime.includes("avc1")) score += 300;
-  else if (mime.includes("video/mp4")) score += 180;
-  else if (mime.includes("video/webm")) score += 90;
+  else if (mime.includes("av01") || mime.includes("av1")) score -= 220;
+  else if (mime.includes("video/webm")) score += 160;
+  else if (mime.includes("video/mp4")) score += 120;
   score += Math.min(80, Math.round(Number(fmt?.bitrate || 0) / 100000));
   return score;
 }
@@ -1000,8 +1001,7 @@ function createStreamEngine(core, offlineService) {
         const vType = playerJson?.videoDetails?.musicVideoType;
         if (
           vType === "MUSIC_VIDEO_TYPE_OMV" ||
-          vType === "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC" ||
-          vType === "MUSIC_VIDEO_TYPE_UGC"
+          vType === "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"
         ) {
           return videoId;
         }

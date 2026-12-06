@@ -77,3 +77,63 @@ export function formatArtists(artists, fallback = "") {
   if (list.length === 0) return fallback;
   return list.map((a) => a.name).join(" & ");
 }
+
+/**
+ * Normalizes a Firebase RTDB collection that can be either a dense JS array
+ * or a sparse numeric-keyed object (`{"0": {...}, "1": {...}}`).
+ */
+export function normalizeFirebaseArray(raw) {
+  if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === "object");
+  if (raw && typeof raw === "object") {
+    return Object.keys(raw)
+      .sort((a, b) => Number(a) - Number(b))
+      .map((k) => raw[k])
+      .filter((item) => item && typeof item === "object");
+  }
+  return [];
+}
+
+/**
+ * Opens an artist page directly when `artist.id` is available, or resolves the
+ * artist browseId via `/api/search` as fallback (e.g. Connect mirrored tracks).
+ */
+export async function resolveAndOpenArtist({ artist, openTarget, apiFetch, showToast }) {
+  if (!artist || !openTarget) return;
+  if (artist.id) {
+    openTarget({ kind: "artist", id: artist.id });
+    return;
+  }
+  const name = cleanArtistName(artist.name);
+  if (!name || name === "YouTube Music" || name === "BitChord+" || !apiFetch) return;
+  try {
+    const res = await apiFetch(`/api/search?q=${encodeURIComponent(name)}`);
+    const hit = res?.artists?.[0];
+    const id = hit?.target?.id || res?.tracks?.[0]?.artists?.[0]?.id;
+    if (id) openTarget({ kind: "artist", id });
+    else showToast?.("Artiste introuvable");
+  } catch {}
+}
+
+/**
+ * Opens an album/single page directly when `track.album.id` is available, or
+ * resolves the album browseId via `/api/search` as fallback.
+ */
+export async function resolveAndOpenAlbum({ track, openTarget, apiFetch, showToast }) {
+  if (!track || !openTarget) return;
+  if (track.album?.id) {
+    openTarget({ kind: "album", id: track.album.id });
+    return;
+  }
+  const firstArtist = filterValidArtists(track.artists)[0]?.name || "";
+  const q = [track.album?.name || track.title, firstArtist].filter(Boolean).join(" ");
+  if (!q || !apiFetch) return;
+  try {
+    const res = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
+    const trackHit =
+      res?.tracks?.find((t) => t.id === track.id && t.album?.id) ||
+      res?.tracks?.find((t) => t.album?.id);
+    const albId = trackHit?.album?.id || res?.albums?.[0]?.target?.id;
+    if (albId) openTarget({ kind: "album", id: albId });
+    else showToast?.("Album introuvable pour ce titre");
+  } catch {}
+}

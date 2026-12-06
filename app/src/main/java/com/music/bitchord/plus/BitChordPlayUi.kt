@@ -46,9 +46,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +66,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.settings.AppSettings
+import kotlinx.coroutines.launch
 
 /**
  * Persistent compact banner shown whenever a **BitChord+ Play** session
@@ -149,13 +154,36 @@ fun BitChordPlaySheet(
     onOpenLegacyListenTogether: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val configuredDbUrl = AppSettings.ytmConnectFirebaseUrl.collectAsStateWithLifecycle().value
     var nickname by remember { mutableStateOf(BitChordPlayManager.savedNickname()) }
+    var joinStep by remember { mutableIntStateOf(1) }
     var joinCode by remember { mutableStateOf("") }
+    var manualDbUrl by remember { mutableStateOf(configuredDbUrl) }
+    var verifiedFbUrl by remember { mutableStateOf("") }
+    var verifiedHostLabel by remember { mutableStateOf("") }
+    var verifying by remember { mutableStateOf(false) }
+    var joinLocalError by remember { mutableStateOf<String?>(null) }
     var showGuestsList by remember { mutableStateOf(false) }
+    var pendingInviteSnapshot by remember { mutableStateOf<PendingPlayInvite?>(null) }
+
+    val livePending = BitChordPlayLink.pending.collectAsStateWithLifecycle().value
+    LaunchedEffect(livePending) {
+        if (livePending != null) {
+            pendingInviteSnapshot = livePending
+            livePending.legacyCode?.let { joinCode = it }
+            livePending.legacyDb?.let { manualDbUrl = it }
+            joinStep = 1
+            joinLocalError = null
+        }
+    }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            BitChordPlayLink.handled()
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = Color(0xFF0E0E10),
         contentColor = Color.White,
@@ -176,67 +204,141 @@ fun BitChordPlaySheet(
                     color = Color.White,
                 )
                 Text(
-                    text = "Mode SharePlay / Voiture : lancez une session pour que vos passagers scannent le QR code et ajoutent leurs titres (avec ou sans app BitChord+).",
+                    text = "Mode SharePlay / Voiture : lancez une session ou rejoignez celle d’un ami avec son code à 8 caractères.",
                     fontSize = 13.sp,
                     color = Color(0xFFA1A1AA),
                 )
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = { nickname = it.take(28) },
-                    label = { Text("Votre prénom ou pseudo") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = { BitChordPlayManager.startHosting(hostName = nickname, showQrOnCar = true) },
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.QrCode2, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Démarrer BitChord+ Play", fontWeight = FontWeight.Bold)
-                }
 
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Rejoindre une session existante",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                val hasEncryptedFromQr = !pendingInviteSnapshot?.encryptedDb.isNullOrBlank()
+                if (joinStep == 1) {
+                    if (!hasEncryptedFromQr) {
+                        Button(
+                            onClick = { BitChordPlayManager.startHosting(hostName = nickname, showQrOnCar = true) },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black,
+                            ),
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Démarrer BitChord+ Play", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Text(
+                        text = if (hasEncryptedFromQr) {
+                            "Étape 1 / 2 · Entrez le code à 8 caractères pour déverrouiller la session"
+                        } else {
+                            "Rejoindre une session (Étape 1 / 2 · Code)"
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
                     OutlinedTextField(
                         value = joinCode,
-                        onValueChange = { joinCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(12) },
-                        placeholder = { Text("Code (ex: K7M3P9QX)") },
+                        onValueChange = {
+                            joinCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(12)
+                            joinLocalError = null
+                        },
+                        placeholder = { Text("Code à 8 caractères (ex: K7M3P9QX)") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                    if (!hasEncryptedFromQr && configuredDbUrl.isBlank()) {
+                        OutlinedTextField(
+                            value = manualDbUrl,
+                            onValueChange = { manualDbUrl = it; joinLocalError = null },
+                            label = { Text("URL Firebase RTDB") },
+                            placeholder = { Text("https://votre-projet-default-rtdb.firebaseio.com") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     Button(
                         onClick = {
-                            val fbUrl = AppSettings.ytmConnectFirebaseUrl.value
-                            BitChordPlayManager.joinAsGuest(joinCode, fbUrl, nickname)
+                            verifying = true
+                            joinLocalError = null
+                            scope.launch {
+                                val res = BitChordPlayManager.verifySessionCode(
+                                    rawCode = joinCode,
+                                    encryptedDb = pendingInviteSnapshot?.encryptedDb,
+                                    manualFirebaseUrl = manualDbUrl.ifBlank { pendingInviteSnapshot?.legacyDb.orEmpty() },
+                                )
+                                verifying = false
+                                res.onSuccess { (code, fbUrl, root) ->
+                                    joinCode = code
+                                    verifiedFbUrl = fbUrl
+                                    verifiedHostLabel = root.hostName.ifBlank { "l’hôte" }
+                                    joinStep = 2
+                                }.onFailure { err ->
+                                    joinLocalError = err.message ?: "Code invalide"
+                                }
+                            }
                         },
-                        enabled = joinCode.length >= 6,
-                        shape = RoundedCornerShape(14.dp),
+                        enabled = joinCode.length >= 6 && !verifying,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1ED760), contentColor = Color.Black),
                     ) {
-                        Text("Rejoindre", fontWeight = FontWeight.Bold)
+                        if (verifying) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.Black, strokeWidth = 2.dp)
+                        } else {
+                            Text("Vérifier le code", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Étape 2 / 2 · Session de $verifiedHostLabel ($joinCode)",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1ED760),
+                    )
+                    OutlinedTextField(
+                        value = nickname,
+                        onValueChange = { nickname = it.take(28); joinLocalError = null },
+                        label = { Text("Votre prénom ou pseudo") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { joinStep = 1; joinLocalError = null },
+                            modifier = Modifier.height(48.dp),
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text("Retour")
+                        }
+                        Button(
+                            onClick = {
+                                BitChordPlayLink.handled()
+                                BitChordPlayManager.joinAsGuest(
+                                    rawCode = joinCode,
+                                    rawFirebaseUrl = verifiedFbUrl,
+                                    nickname = nickname,
+                                )
+                            },
+                            enabled = nickname.isNotBlank(),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1ED760), contentColor = Color.Black),
+                        ) {
+                            Text("Rejoindre la session", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-                state.error?.let { err ->
+
+                (joinLocalError ?: state.error)?.let { err ->
                     Text(err, color = Color(0xFFFF6B81), fontSize = 12.sp)
                 }
                 TextButton(
                     onClick = {
+                        BitChordPlayLink.handled()
                         onDismiss()
                         onOpenLegacyListenTogether()
                     },
@@ -401,6 +503,42 @@ fun BitChordPlaySheet(
                                     ) {
                                         Icon(Icons.Rounded.Close, contentDescription = "Exclure", tint = Color(0xFFA1A1AA), modifier = Modifier.size(16.dp))
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.queue.isNotEmpty()) {
+                    Text("À suivre (${state.queue.size})", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(state.queue) { tr ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF16161A))
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AsyncImage(
+                                    model = tr.thumbnailUrl,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)),
+                                    contentScale = ContentScale.Crop,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tr.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        if (tr.addedBy.isNotBlank()) "${tr.artist} · par ${tr.addedBy}" else tr.artist,
+                                        color = Color(0xFFA1A1AA),
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }

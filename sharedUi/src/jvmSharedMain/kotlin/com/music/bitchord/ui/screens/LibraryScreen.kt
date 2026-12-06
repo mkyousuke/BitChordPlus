@@ -331,6 +331,21 @@ fun LibraryScreen(
                                 onNewPlaylist = onNewPlaylist,
                                 onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                                 onShowAll = { onShowAll(rawShelf) },
+                                trailingHeaderAction = if (onSearchSection != null) {
+                                    {
+                                        IconButton(
+                                            onClick = { onSearchSection(LibrarySearchFilter.PLAYLISTS) },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = stringResource(Res.string.search),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                } else null,
                                 pinnedPlaylists = pinnedPlaylists,
                                 folders = if (onFolderClick != null) playlistFolders else emptyList(),
                                 onFolderClick = onFolderClick,
@@ -457,6 +472,7 @@ private fun PlaylistShelf(
     onNewPlaylist: () -> Unit,
     onImportSpotifyPlaylist: (() -> Unit)? = null,
     onShowAll: () -> Unit,
+    trailingHeaderAction: (@Composable () -> Unit)? = null,
     pinnedPlaylists: List<String> = emptyList(),
     folders: List<PlaylistFolder> = emptyList(),
     onFolderClick: ((PlaylistFolder) -> Unit)? = null,
@@ -524,6 +540,7 @@ private fun PlaylistShelf(
         onItemClick = onItemClick,
         onItemLongPress = onItemLongPress,
         onShowAll = onShowAll,
+        trailingHeaderAction = trailingHeaderAction,
         pinnedPlaylists = pinnedPlaylists,
         leadingCard = if (!hasAny) creationCards else null,
         trailingCard = if (hasAny) creationCards else null,

@@ -1,6 +1,6 @@
 {
   "name": "bitchordplus-desktop",
-  "version": "4.2.2",
+  "version": "4.3.0",
   "description": "BitChord+ Desktop Client (Windows & macOS)",
   "private": true,
   "type": "module",
@@ -17,6 +17,7 @@
     "express": "^5.1.0",
     "hls.js": "^1.7.4",
     "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -781,6 +781,8 @@ object AppSettings {
     val ytmConnectRoomCode = MutableStateFlow(DEFAULT_YTM_CONNECT_ROOM_CODE)
     /** Allows the PC/Mac to also view and control this phone's playback (bidirectional BitChord+ Connect). */
     val ytmConnectBidirectional = MutableStateFlow(true)
+    /** Encrypts the Firebase RTDB URL inside the BitChord+ Play QR code using the 8-char session code. */
+    val includeFirebaseUrlInPlayQr = MutableStateFlow(true)
     val replaySyncDeviceId = MutableStateFlow("")
     /** Downloads Spotify Canvas (.mp4) alongside track downloads for offline playback. */
     val downloadSpotifyCanvas = MutableStateFlow(true)
@@ -1343,6 +1345,7 @@ object AppSettings {
             ?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: DEFAULT_FIREBASE_BACKUP_ID)
         ytmConnectAutoConnect.value = prefs.getBoolean(KEY_YTM_CONNECT_AUTO_CONNECT, true)
         ytmConnectUnifiedSession.value = prefs.getBoolean(KEY_YTM_CONNECT_UNIFIED_SESSION, true)
+        includeFirebaseUrlInPlayQr.value = prefs.getBoolean(KEY_INCLUDE_FIREBASE_URL_IN_PLAY_QR, true)
         detailTopBarBlurMode.value = prefs.getInt(KEY_DETAIL_TOP_BAR_BLUR_MODE, DETAIL_BLUR_AFTER_COVER)
             .coerceIn(DETAIL_BLUR_OFF, DETAIL_BLUR_ALWAYS)
         strictCanvasVerification.value = prefs.getBoolean(KEY_STRICT_CANVAS_VERIFICATION, true)
@@ -2863,6 +2866,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_YTM_CONNECT_UNIFIED_SESSION, enabled).apply()
     }
 
+    fun setIncludeFirebaseUrlInPlayQr(enabled: Boolean) {
+        includeFirebaseUrlInPlayQr.value = enabled
+        prefs.edit().putBoolean(KEY_INCLUDE_FIREBASE_URL_IN_PLAY_QR, enabled).apply()
+    }
+
     fun setDetailTopBarBlurMode(mode: Int) {
         val clamped = mode.coerceIn(DETAIL_BLUR_OFF, DETAIL_BLUR_ALWAYS)
         detailTopBarBlurMode.value = clamped
@@ -3353,6 +3361,7 @@ object AppSettings {
     private const val KEY_FIREBASE_BACKUP_ID = "firebase_backup_id"
     private const val KEY_YTM_CONNECT_AUTO_CONNECT = "ytm_connect_auto_connect"
     private const val KEY_YTM_CONNECT_UNIFIED_SESSION = "ytm_connect_unified_session"
+    private const val KEY_INCLUDE_FIREBASE_URL_IN_PLAY_QR = "include_firebase_url_in_play_qr"
     private const val KEY_DETAIL_TOP_BAR_BLUR_MODE = "detail_top_bar_blur_mode"
     private const val KEY_STRICT_CANVAS_VERIFICATION = "strict_canvas_verification"
     private const val KEY_STARTUP_TAB = "startup_tab"

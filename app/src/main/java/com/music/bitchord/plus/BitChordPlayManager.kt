@@ -28,8 +28,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -131,9 +138,56 @@ data class BitChordPlayState(
 )
 
 data class PendingPlayInvite(
-    val code: String,
-    val firebaseUrl: String,
+    val encryptedDb: String? = null,
+    val legacyCode: String? = null,
+    val legacyDb: String? = null,
 )
+
+object BitChordPlayQrCrypto {
+    private const val PBKDF2_ITERATIONS = 100_000
+    private const val KEY_BITS = 256
+    private const val GCM_TAG_BITS = 128
+    private const val SALT_LEN = 8
+    private const val IV_LEN = 12
+    private val SALT_PREFIX = "BCP1".toByteArray(Charsets.US_ASCII)
+    private val secureRandom = SecureRandom()
+
+    fun encryptFirebaseUrl(firebaseUrl: String, rawCode: String): String {
+        val cleanUrl = firebaseUrl.trim().trimEnd('/')
+        val code = rawCode.trim().uppercase().filter { it.isLetterOrDigit() }
+        val randSalt = ByteArray(SALT_LEN).also { secureRandom.nextBytes(it) }
+        val fullSalt = SALT_PREFIX + randSalt
+        val keySpec = PBEKeySpec(code.toCharArray(), fullSalt, PBKDF2_ITERATIONS, KEY_BITS)
+        val secret = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(keySpec)
+        val aesKey = SecretKeySpec(secret.encoded, "AES")
+        val iv = ByteArray(IV_LEN).also { secureRandom.nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, aesKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val cipherBytes = cipher.doFinal(cleanUrl.toByteArray(Charsets.UTF_8))
+        val combined = randSalt + iv + cipherBytes
+        return Base64.encodeToString(combined, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
+
+    fun decryptFirebaseUrl(token: String, rawCode: String): String? {
+        val code = rawCode.trim().uppercase().filter { it.isLetterOrDigit() }
+        if (token.isBlank() || code.length < 6) return null
+        return runCatching {
+            val bytes = Base64.decode(token.trim(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            if (bytes.size < SALT_LEN + IV_LEN + 17) return null
+            val randSalt = bytes.copyOfRange(0, SALT_LEN)
+            val iv = bytes.copyOfRange(SALT_LEN, SALT_LEN + IV_LEN)
+            val cipherBytes = bytes.copyOfRange(SALT_LEN + IV_LEN, bytes.size)
+            val fullSalt = SALT_PREFIX + randSalt
+            val keySpec = PBEKeySpec(code.toCharArray(), fullSalt, PBKDF2_ITERATIONS, KEY_BITS)
+            val secret = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(keySpec)
+            val aesKey = SecretKeySpec(secret.encoded, "AES")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, aesKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            val plain = String(cipher.doFinal(cipherBytes), Charsets.UTF_8).trim().trimEnd('/')
+            if (plain.startsWith("http://", ignoreCase = true) || plain.startsWith("https://", ignoreCase = true)) plain else null
+        }.getOrNull()
+    }
+}
 
 object BitChordPlayLink {
     private val _pending = MutableStateFlow<PendingPlayInvite?>(null)
@@ -153,12 +207,16 @@ object BitChordPlayLink {
 
         val queryParams = parseQueryString(data.query)
         val fragParams = parseQueryString(data.fragment)
-        val code = (fragParams["s"] ?: queryParams["s"] ?: "").trim().uppercase().filter { it.isLetterOrDigit() }
-        val dbRaw = fragParams["db"] ?: queryParams["db"] ?: ""
-        val decodedDb = decodeDbParam(dbRaw)
-        if (code.length < 6 || !decodedDb.startsWith("http")) return false
+        val encK = (fragParams["k"] ?: queryParams["k"] ?: "").trim().takeIf { it.isNotEmpty() }
+        val legacyCode = (fragParams["s"] ?: queryParams["s"] ?: "").trim().uppercase().filter { it.isLetterOrDigit() }.takeIf { it.length >= 6 }
+        val legacyDbRaw = fragParams["db"] ?: queryParams["db"] ?: ""
+        val decodedDb = decodeDbParam(legacyDbRaw).trimEnd('/').takeIf { it.startsWith("http") }
 
-        _pending.value = PendingPlayInvite(code = code, firebaseUrl = decodedDb.trimEnd('/'))
+        _pending.value = PendingPlayInvite(
+            encryptedDb = encK,
+            legacyCode = legacyCode,
+            legacyDb = decodedDb,
+        )
         return true
     }
 
@@ -227,6 +285,7 @@ object BitChordPlayManager {
     private val sseClient by lazy {
         Http.client.newBuilder()
             .readTimeout(0, TimeUnit.MILLISECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -250,6 +309,9 @@ object BitChordPlayManager {
 
     @Volatile
     private var maintenanceJob: Job? = null
+
+    @Volatile
+    private var hostRelayPollJob: Job? = null
 
     @Volatile
     private var publishJob: Job? = null
@@ -310,11 +372,53 @@ object BitChordPlayManager {
     }
 
     fun buildShareUrl(code: String, firebaseUrl: String): String {
-        val b64 = Base64.encodeToString(
-            firebaseUrl.trim().trimEnd('/').toByteArray(Charsets.UTF_8),
-            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
-        )
-        return "${PUBLIC_WEB_BASE}#s=$code&db=$b64"
+        val cleanDb = firebaseUrl.trim().trimEnd('/')
+        if (!AppSettings.includeFirebaseUrlInPlayQr.value || !cleanDb.startsWith("http") || code.isBlank()) {
+            return PUBLIC_WEB_BASE
+        }
+        val encrypted = BitChordPlayQrCrypto.encryptFirebaseUrl(cleanDb, code)
+        return "${PUBLIC_WEB_BASE}#k=$encrypted"
+    }
+
+    fun refreshShareUrl() {
+        val st = _state.value
+        if (!st.active || st.role != BitChordPlayRole.HOST) return
+        val nextUrl = buildShareUrl(st.code, st.firebaseUrl)
+        BitChordPlayQr.generateBitmap(nextUrl)
+        _state.update { it.copy(shareUrl = nextUrl) }
+    }
+
+    suspend fun verifySessionCode(
+        rawCode: String,
+        encryptedDb: String? = null,
+        manualFirebaseUrl: String = "",
+    ): Result<Triple<String, String, PlaySessionRoot>> = withContext(Dispatchers.IO) {
+        val code = rawCode.trim().uppercase().filter { it.isLetterOrDigit() }
+        if (code.length < 6) {
+            return@withContext Result.failure(IllegalArgumentException("Entrez le code à 8 caractères."))
+        }
+        val fbUrl = if (!encryptedDb.isNullOrBlank()) {
+            BitChordPlayQrCrypto.decryptFirebaseUrl(encryptedDb, code)
+                ?: return@withContext Result.failure(IllegalArgumentException("Code invalide — vérifiez le code à 8 caractères."))
+        } else {
+            manualFirebaseUrl.trim().trimEnd('/')
+                .ifBlank { AppSettings.ytmConnectFirebaseUrl.value.trim().trimEnd('/') }
+        }
+        if (!fbUrl.startsWith("http")) {
+            return@withContext Result.failure(IllegalStateException("URL Firebase requise dans Paramètres → BitChord+."))
+        }
+        val snapRaw = getJson("$fbUrl/play/$code.json")
+            ?: return@withContext Result.failure(IllegalStateException("Session introuvable ou terminée."))
+        val snapObj = runCatching { json.parseToJsonElement(snapRaw) as? JsonObject }.getOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Réponse Firebase invalide."))
+        val snap = decodeRootObject(snapObj)
+        if (!snap.active) {
+            return@withContext Result.failure(IllegalStateException("Session BitChord+ Play terminée."))
+        }
+        if (snap.members.size >= MAX_MEMBERS && !snap.members.containsKey(deviceId())) {
+            return@withContext Result.failure(IllegalStateException("Session complète ($MAX_MEMBERS participants max)."))
+        }
+        Result.success(Triple(code, fbUrl, snap))
     }
 
     private fun generateSessionCode(): String =
@@ -382,15 +486,16 @@ object BitChordPlayManager {
             val ok = putJson(
                 url = "$fbUrl/play/$code.json",
                 body = json.encodeToString(initialRoot),
-                withAuth = true,
+                withAuth = false,
             )
             if (!ok) {
                 resetState(error = "Impossible de démarrer BitChord+ Play (vérifiez vos règles Firebase /play).")
                 return@launch
             }
             _state.update { it.copy(busy = false, error = null) }
-            openSse("$fbUrl/play/$code.json", isHost = true, useAuth = true)
+            openSse("$fbUrl/play/$code.json", isHost = true, useAuth = false)
             startMaintenanceLoop(isHost = true)
+            startHostRelayPoller()
         }
         return Result.success(code)
     }
@@ -407,9 +512,9 @@ object BitChordPlayManager {
         resetState()
         if (fbUrl.isNotBlank() && code.isNotBlank()) {
             scope.launch {
-                patchJson("$fbUrl/play/$code.json", """{"active":false}""", withAuth = true)
+                patchJson("$fbUrl/play/$code.json", """{"active":false}""", withAuth = false)
                 delay(350L)
-                deleteJson("$fbUrl/play/$code.json", withAuth = true)
+                deleteJson("$fbUrl/play/$code.json", withAuth = false)
             }
         }
     }
@@ -420,7 +525,7 @@ object BitChordPlayManager {
         scope.launch {
             deleteJson(
                 "${st.firebaseUrl}/play/${st.code}/members/${encodeSeg(guestId)}.json",
-                withAuth = true,
+                withAuth = false,
             )
         }
     }
@@ -455,7 +560,8 @@ object BitChordPlayManager {
 
         scope.launch {
             val snapRaw = getJson("$fbUrl/play/$code.json")
-            val snap = snapRaw?.let { runCatching { json.decodeFromString<PlaySessionRoot>(it) }.getOrNull() }
+            val snapObj = snapRaw?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+            val snap = snapObj?.let { decodeRootObject(it) }
             if (snap == null || !snap.active) {
                 resetState(error = "Session BitChord+ Play introuvable ou terminée.")
                 return@launch
@@ -577,7 +683,27 @@ object BitChordPlayManager {
             append(json.encodeToString(q))
             append("}")
         }
-        patchJson("${st.firebaseUrl}/play/${st.code}.json", payload, withAuth = true)
+        patchJson("${st.firebaseUrl}/play/${st.code}.json", payload, withAuth = false)
+    }
+
+    private fun startHostRelayPoller() {
+        hostRelayPollJob?.cancel()
+        hostRelayPollJob = scope.launch {
+            while (isActive && isHostActive) {
+                delay(2200L)
+                val st = _state.value
+                if (!st.active || st.role != BitChordPlayRole.HOST) break
+                val base = "${st.firebaseUrl}/play/${st.code}"
+                getJson("$base/searchReq.json")?.let { raw ->
+                    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                    obj?.forEach { (rid, el) -> (el as? JsonObject)?.let { processHostSearch(rid, it) } }
+                }
+                getJson("$base/cmd.json")?.let { raw ->
+                    val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                    obj?.forEach { (cid, el) -> (el as? JsonObject)?.let { processHostCommand(cid, it) } }
+                }
+            }
+        }
     }
 
     private fun startMaintenanceLoop(isHost: Boolean) {
@@ -592,7 +718,7 @@ object BitChordPlayManager {
                     // Evict inactive guests > 1 hour
                     for (m in st.members) {
                         if (!m.isHost && now - m.lastActiveAt >= INACTIVITY_TIMEOUT_MS) {
-                            deleteJson("${st.firebaseUrl}/play/${st.code}/members/${encodeSeg(m.id)}.json", withAuth = true)
+                            deleteJson("${st.firebaseUrl}/play/${st.code}/members/${encodeSeg(m.id)}.json", withAuth = false)
                         }
                     }
                     if (now - lastActivityAt >= HOST_MAX_IDLE_SESSION_MS && st.members.count { !it.isHost } == 0) {
@@ -626,6 +752,7 @@ object BitChordPlayManager {
                     val req = Request.Builder()
                         .url(finalUrl)
                         .header("Accept", "text/event-stream")
+                        .header("Accept-Encoding", "identity")
                         .header("Cache-Control", "no-cache")
                         .build()
                     val call = sseClient.newCall(req)
@@ -687,7 +814,34 @@ object BitChordPlayManager {
                 return
             }
             if (data is JsonObject) {
-                runCatching { json.decodeFromJsonElement(PlaySessionRoot.serializer(), data) }.getOrNull()?.let { root ->
+                if (eventName == "patch") {
+                    data["hostName"]?.let { hn ->
+                        (hn as? JsonPrimitive)?.content?.let { name -> _state.update { it.copy(hostName = name) } }
+                    }
+                    if (!isHost) {
+                        data["nowPlaying"]?.let { npEl ->
+                            if (npEl is JsonObject) {
+                                runCatching { json.decodeFromJsonElement(PlayNowPlaying.serializer(), npEl) }.getOrNull()?.let { np ->
+                                    _state.update { it.copy(nowPlaying = np) }
+                                }
+                            } else if (npEl is JsonNull) {
+                                _state.update { it.copy(nowPlaying = null) }
+                            }
+                        }
+                        data["queue"]?.let { qEl ->
+                            _state.update { it.copy(queue = parseQueueElement(qEl)) }
+                        }
+                    }
+                    data["members"]?.let { mEl ->
+                        if (mEl is JsonObject) {
+                            val map = mEl.entries.mapNotNull { (_, v) ->
+                                runCatching { json.decodeFromJsonElement(PlayMember.serializer(), v) }.getOrNull()
+                            }.sortedByDescending { it.isHost }
+                            _state.update { it.copy(members = map) }
+                        }
+                    }
+                } else {
+                    val root = decodeRootObject(data)
                     applyRootSnapshot(root, deviceId())
                 }
                 if (isHost) {
@@ -715,10 +869,7 @@ object BitChordPlayManager {
             }
             path == "/queue" -> {
                 if (!isHost) {
-                    val list = (data as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
-                        runCatching { json.decodeFromJsonElement(PlayTrack.serializer(), it) }.getOrNull()
-                    }.orEmpty()
-                    _state.update { it.copy(queue = list) }
+                    _state.update { it.copy(queue = parseQueueElement(data)) }
                 }
             }
             path == "/members" -> {
@@ -830,7 +981,7 @@ object BitChordPlayManager {
 
         if (st.firebaseUrl.isNotBlank() && st.code.isNotBlank()) {
             scope.launch {
-                deleteJson("${st.firebaseUrl}/play/${st.code}/cmd/${encodeSeg(cmdId)}.json", withAuth = true)
+                deleteJson("${st.firebaseUrl}/play/${st.code}/cmd/${encodeSeg(cmdId)}.json", withAuth = false)
             }
         }
     }
@@ -866,11 +1017,44 @@ object BitChordPlayManager {
 
             val payload = json.encodeToString(PlaySearchResult(items = results, at = System.currentTimeMillis()))
             val base = "${st.firebaseUrl}/play/${st.code}"
-            putJson("$base/searchRes/${encodeSeg(reqId)}.json", payload, withAuth = true)
-            deleteJson("$base/searchReq/${encodeSeg(reqId)}.json", withAuth = true)
+            putJson("$base/searchRes/${encodeSeg(reqId)}.json", payload, withAuth = false)
+            deleteJson("$base/searchReq/${encodeSeg(reqId)}.json", withAuth = false)
             delay(45_000L)
-            deleteJson("$base/searchRes/${encodeSeg(reqId)}.json", withAuth = true)
+            deleteJson("$base/searchRes/${encodeSeg(reqId)}.json", withAuth = false)
         }
+    }
+
+    private fun parseQueueElement(el: kotlinx.serialization.json.JsonElement?): List<PlayTrack> = when (el) {
+        is JsonArray -> el.mapNotNull { runCatching { json.decodeFromJsonElement(PlayTrack.serializer(), it) }.getOrNull() }
+        is JsonObject -> el.entries
+            .sortedBy { it.key.toIntOrNull() ?: Int.MAX_VALUE }
+            .mapNotNull { (_, v) -> runCatching { json.decodeFromJsonElement(PlayTrack.serializer(), v) }.getOrNull() }
+        else -> emptyList()
+    }
+
+    private fun decodeRootObject(obj: JsonObject): PlaySessionRoot {
+        val active = (obj["active"] as? JsonPrimitive)?.booleanOrNull ?: false
+        val hostId = (obj["hostId"] as? JsonPrimitive)?.content.orEmpty()
+        val hostName = (obj["hostName"] as? JsonPrimitive)?.content.orEmpty()
+        val createdAt = (obj["createdAt"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val maxMembers = (obj["maxMembers"] as? JsonPrimitive)?.content?.toIntOrNull() ?: MAX_MEMBERS
+        val nowPlaying = (obj["nowPlaying"] as? JsonObject)?.let {
+            runCatching { json.decodeFromJsonElement(PlayNowPlaying.serializer(), it) }.getOrNull()
+        }
+        val queue = parseQueueElement(obj["queue"])
+        val members = (obj["members"] as? JsonObject)?.entries?.mapNotNull { (k, v) ->
+            runCatching { json.decodeFromJsonElement(PlayMember.serializer(), v) }.getOrNull()?.let { k to it }
+        }?.toMap().orEmpty()
+        return PlaySessionRoot(
+            active = active,
+            hostId = hostId,
+            hostName = hostName,
+            createdAt = createdAt,
+            maxMembers = maxMembers,
+            nowPlaying = nowPlaying,
+            queue = queue,
+            members = members,
+        )
     }
 
     private fun resetState(error: String? = null) {
@@ -878,6 +1062,8 @@ object BitChordPlayManager {
         sseJob = null
         maintenanceJob?.cancel()
         maintenanceJob = null
+        hostRelayPollJob?.cancel()
+        hostRelayPollJob = null
         publishJob?.cancel()
         publishJob = null
         activeSseCall?.cancel()

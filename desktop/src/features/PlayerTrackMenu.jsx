@@ -27,6 +27,8 @@ import {
   filterValidArtists,
   formatArtists,
   pickThumb,
+  resolveAndOpenAlbum,
+  resolveAndOpenArtist,
   useApp,
 } from "../core/app-context.js";
 import {
@@ -63,6 +65,8 @@ export function PlayerTrackMenu() {
     refreshOfflineList,
     downloadTrackOffline,
     showToast,
+    isRemoteMirror,
+    apiFetch,
   } = useApp();
 
   const { t: tr } = useI18n();
@@ -75,7 +79,7 @@ export function PlayerTrackMenu() {
   const menuRef = useRef(null);
 
   const videoState = useTrackVideo(currentTrack, {
-    active: open,
+    active: Boolean(open && currentTrack && !isRemoteMirror),
     autoPlayVideos:
       settings?.preferSongOverVideo === false && settings?.autoPlayVideos !== false,
   });
@@ -249,32 +253,28 @@ export function PlayerTrackMenu() {
 
       <div className="ctx-sep" />
 
-      <button
-        type="button"
-        className="ctx-item"
-        disabled={!videoState.hasVideo}
-        style={{
-          justifyContent: "space-between",
-          opacity: videoState.hasVideo ? 1 : 0.42,
-          color: isVideo ? "var(--accent)" : undefined,
-          fontWeight: isVideo ? 600 : 500,
-        }}
-        onClick={() => {
-          if (!videoState.hasVideo) return;
-          videoState.toggleVideoMode();
-          closePlayerTrackMenu();
-        }}
-      >
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 11 }}>
-          <Video size={15} />
-          {isVideo ? tr("menu_switch_to_audio") : tr("menu_switch_to_video")}
-        </span>
-        {!videoState.hasVideo && (
-          <span className="ctx-item-badge">
-            {videoState.loading ? "…" : tr("unavailable")}
-          </span>
-        )}
-      </button>
+      {(videoState.hasVideo || isVideo) && !isRemoteMirror && (
+        <>
+          <button
+            type="button"
+            className="ctx-item"
+            style={{
+              justifyContent: "space-between",
+              color: isVideo ? "var(--accent)" : undefined,
+              fontWeight: isVideo ? 600 : 500,
+            }}
+            onClick={() => {
+              videoState.toggleVideoMode();
+              closePlayerTrackMenu();
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 11 }}>
+              <Video size={15} />
+              {isVideo ? tr("menu_switch_to_audio") : tr("menu_switch_to_video")}
+            </span>
+          </button>
+        </>
+      )}
 
       {!isVideo && (hasCanvas || hasMotion) && (
         <>
@@ -439,13 +439,13 @@ export function PlayerTrackMenu() {
         {tr("menu_add_to_playlist")}
       </button>
 
-      {firstArtist?.id && (
+      {(firstArtist?.id || firstArtist?.name) && (
         <button
           type="button"
           className="ctx-item"
           onClick={() => {
-            openTarget({ kind: "artist", id: firstArtist.id });
             closePlayerTrackMenu();
+            resolveAndOpenArtist({ artist: firstArtist, openTarget, apiFetch, showToast });
           }}
         >
           <UserRound size={15} />
@@ -453,13 +453,13 @@ export function PlayerTrackMenu() {
         </button>
       )}
 
-      {currentTrack.album?.id && (
+      {(currentTrack.album?.id || currentTrack.album?.name || currentTrack.id) && (
         <button
           type="button"
           className="ctx-item"
           onClick={() => {
-            openTarget({ kind: "album", id: currentTrack.album.id });
             closePlayerTrackMenu();
+            resolveAndOpenAlbum({ track: currentTrack, openTarget, apiFetch, showToast });
           }}
         >
           <Disc3 size={15} />

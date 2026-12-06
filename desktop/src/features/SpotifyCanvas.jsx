@@ -464,6 +464,18 @@ export function useTrackVideo(track, { active = true, autoPlayVideos = true } = 
     return nextOn;
   };
 
+  const exitVideoMode = async () => {
+    if (!trackKey) return;
+    manualAudioOverrideRef.current = trackKey;
+    setSharedVideoModeTrackId("");
+    if (track?.id) {
+      await audioEngine.switchActiveMediaId(track.id, {
+        preservePosition: true,
+        expectedDurationSec: track?.duration || 0,
+      }).catch(() => {});
+    }
+  };
+
   return {
     loading: isCurrent ? state.loading : false,
     hasVideo,
@@ -472,6 +484,7 @@ export function useTrackVideo(track, { active = true, autoPlayVideos = true } = 
     qualities,
     isVideoMode,
     toggleVideoMode,
+    exitVideoMode,
   };
 }
 
@@ -780,6 +793,14 @@ export function MusicVideoStage({
   const streamSrc = videoId
     ? `/api/video/stream/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(effectiveQuality)}`
     : "";
+
+  useEffect(() => {
+    if (!visible || !streamSrc || loadedSrc === streamSrc) return undefined;
+    const timer = window.setTimeout(() => {
+      onError?.();
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [visible, streamSrc, loadedSrc, onError]);
 
   const emitFrameSample = () => {
     const cb = sampleCbRef.current;

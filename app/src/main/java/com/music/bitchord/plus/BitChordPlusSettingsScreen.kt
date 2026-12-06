@@ -81,6 +81,7 @@ internal fun BitChordPlusSettingsContent(
     val connectRoom by AppSettings.ytmConnectRoomCode.collectAsStateWithLifecycle()
     val connectUrl by AppSettings.ytmConnectFirebaseUrl.collectAsStateWithLifecycle()
     val connectUnified by AppSettings.ytmConnectUnifiedSession.collectAsStateWithLifecycle()
+    val includePlayQrUrl by AppSettings.includeFirebaseUrlInPlayQr.collectAsStateWithLifecycle()
     val backupId by AppSettings.firebaseBackupId.collectAsStateWithLifecycle()
 
     val showStreams by AppSettings.showStreamsAndListeners.collectAsStateWithLifecycle()
@@ -239,6 +240,19 @@ internal fun BitChordPlusSettingsContent(
                     YtmConnectClient.onUnifiedSessionChanged()
                 },
                 subtitle = "Un seul flux audio à la fois : lancez sur mobile ou PC/Mac, l’autre se synchronise sans double son",
+            )
+        }
+        val playQrUrlTitle = "Inclure l’URL Firebase dans le QR BitChord+ Play"
+        row(playQrUrlTitle, "play", "qr", "firebase", "url", "shareplay", "bitchord+") {
+            SettingsSubRow(
+                title = playQrUrlTitle,
+                checked = includePlayQrUrl && plusActive,
+                enabled = plusActive,
+                onCheckedChange = { next ->
+                    AppSettings.setIncludeFirebaseUrlInPlayQr(next)
+                    com.music.bitchord.plus.BitChordPlayManager.refreshShareUrl()
+                },
+                subtitle = "Chiffre l’URL Firebase avec le code à 8 caractères : le lien ne la révèle qu’une fois le bon code saisi",
             )
         }
         val roomConfigTitle = "Salle et serveur Connect"
