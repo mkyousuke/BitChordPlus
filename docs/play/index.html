@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#000000" />
+  <title>BitChord+ Play</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --card: #121212;
+      --card-hi: #1c1c1e;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #ffffff;
+      --dim: #a1a1aa;
+      --accent: #ffffff;
+      --accent-fg: #000000;
+      --red: #ff2d55;
+      --green: #1ed760;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; min-height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    }
+    .wrap {
+      max-width: 540px; margin: 0 auto; padding: 14px 16px 88px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .app-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 12px;
+      background: linear-gradient(135deg, #1b1b1f, #111114);
+      border: 1px solid rgba(255,255,255,0.16); border-radius: 16px;
+      padding: 12px 14px;
+    }
+    .app-banner.visible { display: flex; }
+    .app-banner-title { font-size: 14px; font-weight: 700; }
+    .app-banner-sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
+    .btn {
+      border: none; border-radius: 999px; font-weight: 700; font-size: 13px;
+      padding: 9px 15px; cursor: pointer; display: inline-flex; align-items: center;
+      justify-content: center; gap: 6px; text-decoration: none;
+      transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+    .btn:active { transform: scale(0.96); }
+    .btn-primary { background: var(--accent); color: var(--accent-fg); }
+    .btn-ghost { background: rgba(255,255,255,0.1); color: var(--text); }
+    .btn-danger { background: rgba(255,45,85,0.16); color: #ff6b81; border: 1px solid rgba(255,45,85,0.3); }
+    .btn-sm { padding: 7px 12px; font-size: 12px; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 4px 2px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%; background: var(--dim); flex-shrink: 0;
+    }
+    .dot.live { background: var(--green); box-shadow: 0 0 10px rgba(30,215,96,0.7); }
+    .brand-title { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+    .brand-sub { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 20px; padding: 16px;
+    }
+    .join-box { display: flex; flex-direction: column; gap: 12px; text-align: center; padding: 24px 18px; }
+    .input {
+      width: 100%; background: var(--card-hi); color: var(--text);
+      border: 1px solid var(--border); border-radius: 14px;
+      padding: 12px 14px; font-size: 15px; outline: none;
+    }
+    .input:focus { border-color: rgba(255,255,255,0.4); }
+    .now-card { display: flex; flex-direction: column; gap: 14px; }
+    .now-row { display: flex; align-items: center; gap: 14px; }
+    .cover {
+      width: 68px; height: 68px; border-radius: 12px; object-fit: cover;
+      background: #222; flex-shrink: 0;
+    }
+    .track-meta { min-width: 0; flex: 1; }
+    .track-title { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .track-artist { font-size: 13px; color: var(--dim); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge {
+      display: inline-block; margin-top: 6px; padding: 3px 9px; border-radius: 999px;
+      background: rgba(255,255,255,0.09); color: #e4e4e7; font-size: 11px; font-weight: 600;
+    }
+    .controls { display: flex; align-items: center; justify-content: center; gap: 18px; }
+    .ctrl-btn {
+      width: 44px; height: 44px; border-radius: 50%; border: none; cursor: pointer;
+      background: rgba(255,255,255,0.1); color: #fff; font-size: 18px;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .ctrl-btn.play { width: 54px; height: 54px; background: #fff; color: #000; font-size: 20px; }
+    .search-row { display: flex; gap: 8px; }
+    .section-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 10px; font-size: 14px; font-weight: 700;
+    }
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .item {
+      display: flex; align-items: center; gap: 11px; padding: 8px;
+      border-radius: 14px; background: rgba(255,255,255,0.04);
+    }
+    .item img { width: 46px; height: 46px; border-radius: 9px; object-fit: cover; background: #222; flex-shrink: 0; }
+    .item-meta { min-width: 0; flex: 1; }
+    .item-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item-sub { font-size: 12px; color: var(--dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .pill-mini {
+      border: none; border-radius: 999px; padding: 7px 10px; font-size: 12px; font-weight: 700;
+      cursor: pointer; background: rgba(255,255,255,0.12); color: #fff;
+    }
+    .pill-mini.main { background: #fff; color: #000; }
+    .guests-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .guest-chip {
+      padding: 6px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.08);
+    }
+    .guest-chip.host { background: rgba(30,215,96,0.14); border-color: rgba(30,215,96,0.35); color: #7ef7a6; }
+    .toast {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      background: #fff; color: #000; padding: 10px 18px; border-radius: 999px;
+      font-size: 13px; font-weight: 700; box-shadow: 0 10px 30px rgba(0,0,0,0.55);
+      display: none; z-index: 99; max-width: 90vw; text-align: center;
+    }
+    .toast.show { display: block; }
+    .muted { color: var(--dim); font-size: 13px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="androidAppBanner" class="app-banner">
+      <div>
+        <div class="app-banner-title">Vous avez BitChord+ ?</div>
+        <div class="app-banner-sub">Ouvrez la session directement dans l’app</div>
+      </div>
+      <a id="openAppBtn" class="btn btn-primary btn-sm" href="#">Ouvrir</a>
+    </div>
+
+    <div class="topbar">
+      <div class="brand">
+        <span id="statusDot" class="dot"></span>
+        <div>
+          <div class="brand-title">BitChord+ Play</div>
+          <div id="sessionSub" class="brand-sub">Session musicale partagée</div>
+        </div>
+      </div>
+      <button id="leaveBtn" class="btn btn-danger btn-sm hidden" type="button">Quitter</button>
+    </div>
+
+    <div id="joinCard" class="card join-box">
+      <div style="font-size:20px;font-weight:800;">Rejoindre la session</div>
+      <div id="joinHint" class="muted">Aucun compte requis — choisissez un pseudo pour ajouter vos titres.</div>
+      <input id="codeInput" class="input hidden" type="text" placeholder="Code session (ex: K7M3P9QX)" maxlength="16" />
+      <input id="dbInput" class="input hidden" type="url" placeholder="URL Firebase RTDB" />
+      <input id="nameInput" class="input" type="text" placeholder="Votre prénom ou pseudo" maxlength="28" />
+      <button id="joinBtn" class="btn btn-primary" type="button" style="padding:13px 18px;font-size:15px;">Rejoindre BitChord+ Play</button>
+      <div id="joinError" class="muted" style="color:#ff6b81;"></div>
+    </div>
+
+    <div id="sessionView" class="hidden" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="card now-card">
+        <div class="now-row">
+          <img id="nowCover" class="cover" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="" />
+          <div class="track-meta">
+            <div id="nowTitle" class="track-title">En attente de lecture…</div>
+            <div id="nowArtist" class="track-artist">Session BitChord+ Play</div>
+            <span id="nowAddedBy" class="badge hidden"></span>
+          </div>
+        </div>
+        <div class="controls">
+          <button id="prevBtn" class="ctrl-btn" type="button" title="Précédent">⏮</button>
+          <button id="playPauseBtn" class="ctrl-btn play" type="button" title="Lecture / Pause">▶</button>
+          <button id="nextBtn" class="ctrl-btn" type="button" title="Suivant">⏭</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <span>Ajouter une musique (YouTube Music)</span>
+          <a href="https://music.youtube.com" target="_blank" rel="noopener" class="muted" style="text-decoration:underline;font-weight:600;font-size:12px;">Ouvrir YT Music ↗</a>
+        </div>
+        <form id="searchForm" class="search-row">
+          <input id="searchInput" class="input" type="search" placeholder="Titre, artiste, ou lien YouTube Music…" />
+          <button class="btn btn-primary" type="submit">Chercher</button>
+        </form>
+        <div id="searchStatus" class="muted" style="margin-top:8px;"></div>
+        <div id="searchResults" class="list" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <span>File d’attente</span>
+          <span id="queueCount" class="muted">0 titre</span>
+        </div>
+        <div id="queueList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <span>Participants</span>
+          <span id="guestCount" class="muted">0 / 20</span>
+        </div>
+        <div id="guestsList" class="guests-row"></div>
+        <div class="muted" style="margin-top:10px;font-size:11px;">Déconnexion automatique après 1 h d’inactivité ou fermeture de l’onglet.</div>
+      </div>
+    </div>
+
+    <div id="endedCard" class="card join-box hidden">
+      <div style="font-size:18px;font-weight:800;" id="endedTitle">Session terminée</div>
+      <div class="muted" id="endedMsg">L’hôte a arrêté la session ou vous avez été déconnecté pour inactivité.</div>
+      <button id="rejoinBtn" class="btn btn-ghost" type="button">Réessayer</button>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+    (() => {
+      const INACTIVITY_MS = 60 * 60 * 1000;
+      const HEARTBEAT_MS = 10 * 60 * 1000;
+      const MAX_MEMBERS = 20;
+
+      const $ = (id) => document.getElementById(id);
+      const toastEl = $("toast");
+      let toastTimer = 0;
+      function toast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+      }
+
+      function decodeB64Url(str) {
+        if (!str) return "";
+        try {
+          const pad = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
+          return atob(pad);
+        } catch { return ""; }
+      }
+      function encodeB64Url(str) {
+        return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      }
+
+      function parseParams() {
+        const hashParams = new URLSearchParams((location.hash || "").replace(/^#/, ""));
+        const qParams = new URLSearchParams(location.search || "");
+        const code = (hashParams.get("s") || qParams.get("s") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const dbRaw = hashParams.get("db") || qParams.get("db") || "";
+        let db = dbRaw.startsWith("http") ? dbRaw : decodeB64Url(dbRaw);
+        db = (db || "").trim().replace(/\/+$/, "");
+        return { code, db, rawDbB64: db ? encodeB64Url(db) : "" };
+      }
+
+      const params = parseParams();
+      if (/Android/i.test(navigator.userAgent || "") && params.code && params.db) {
+        $("androidAppBanner").classList.add("visible");
+        $("openAppBtn").href = `bitchord://play?s=${encodeURIComponent(params.code)}&db=${encodeURIComponent(params.rawDbB64)}`;
+      }
+      if (!params.code) $("codeInput").classList.remove("hidden");
+      if (!params.db) $("dbInput").classList.remove("hidden");
+      $("codeInput").value = params.code;
+      $("dbInput").value = params.db;
+      $("nameInput").value = localStorage.getItem("bcp_play_name") || "";
+
+      const guestId = localStorage.getItem("bcp_play_gid") || ("g_" + Math.random().toString(36).slice(2, 10));
+      localStorage.setItem("bcp_play_gid", guestId);
+
+      let activeCode = params.code;
+      let activeDb = params.db;
+      let guestName = "Invité";
+      let es = null;
+      let joined = false;
+      let lastActivityAt = Date.now();
+      let hbTimer = 0;
+      let idleTimer = 0;
+      let hiddenAt = 0;
+      let hiddenPauseTimer = 0;
+      let pendingSearchId = "";
+      let searchTimeout = 0;
+      let sessionData = { active: false, hostName: "", nowPlaying: null, queue: [], members: {}, searchRes: {} };
+
+      function basePath() { return `${activeDb}/play/${encodeURIComponent(activeCode)}`; }
+      function touchActivity() { lastActivityAt = Date.now(); }
+
+      async function rtdbPut(sub, val) {
+        return fetch(`${basePath()}/${sub}.json`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(val),
+        });
+      }
+      async function rtdbPatch(sub, val) {
+        return fetch(`${basePath()}/${sub}.json`, {
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(val),
+        });
+      }
+      function rtdbDeleteKeepalive(sub) {
+        try { fetch(`${basePath()}/${sub}.json`, { method: "DELETE", keepalive: true }).catch(() => {}); } catch {}
+      }
+
+      function showView(which, title, msg) {
+        $("joinCard").classList.toggle("hidden", which !== "join");
+        $("sessionView").classList.toggle("hidden", which !== "session");
+        $("endedCard").classList.toggle("hidden", which !== "ended");
+        $("leaveBtn").classList.toggle("hidden", which !== "session");
+        if (which === "ended") {
+          $("endedTitle").textContent = title || "Session terminée";
+          $("endedMsg").textContent = msg || "L’hôte a fermé la session.";
+        }
+      }
+
+      function applyPatch(path, data) {
+        if (path === "/") {
+          sessionData = data && typeof data === "object" ? data : { active: false };
+          return;
+        }
+        const parts = path.split("/").filter(Boolean);
+        if (parts.length === 0) return;
+        let cur = sessionData;
+        for (let i = 0; i < parts.length - 1; i++) {
+          if (!cur[parts[i]] || typeof cur[parts[i]] !== "object") cur[parts[i]] = {};
+          cur = cur[parts[i]];
+        }
+        const last = parts[parts.length - 1];
+        if (data === null) delete cur[last];
+        else cur[last] = data;
+      }
+
+      function render() {
+        if (!joined) return;
+        if (sessionData.active === false) {
+          disconnectCleanly("ended", "Session terminée", "L’hôte a arrêté BitChord+ Play.");
+          return;
+        }
+        $("statusDot").classList.add("live");
+        const np = sessionData.nowPlaying;
+        const membersObj = sessionData.members && typeof sessionData.members === "object" ? sessionData.members : {};
+        const members = Object.values(membersObj).filter((m) => m && m.name);
+        $("sessionSub").textContent = `${sessionData.hostName || "Hôte"} • Code ${activeCode}`;
+        $("guestCount").textContent = `${members.length} / ${MAX_MEMBERS}`;
+        $("guestsList").innerHTML = "";
+        members.sort((a, b) => (b.isHost ? 1 : 0) - (a.isHost ? 1 : 0)).forEach((m) => {
+          const chip = document.createElement("span");
+          chip.className = "guest-chip" + (m.isHost ? " host" : "");
+          chip.textContent = m.isHost ? `${m.name} (Hôte)` : m.name;
+          $("guestsList").appendChild(chip);
+        });
+
+        if (np && np.title) {
+          $("nowTitle").textContent = np.title;
+          $("nowArtist").textContent = np.artist || "YouTube Music";
+          if (np.thumbnailUrl) $("nowCover").src = np.thumbnailUrl;
+          $("playPauseBtn").textContent = np.isPlaying ? "⏸" : "▶";
+          if (np.addedBy) {
+            $("nowAddedBy").textContent = `Ajouté par ${np.addedBy}`;
+            $("nowAddedBy").classList.remove("hidden");
+          } else {
+            $("nowAddedBy").classList.add("hidden");
+          }
+        }
+
+        const q = Array.isArray(sessionData.queue) ? sessionData.queue : [];
+        $("queueCount").textContent = `${q.length} titre${q.length > 1 ? "s" : ""}`;
+        const qList = $("queueList");
+        qList.innerHTML = "";
+        if (q.length === 0) {
+          qList.innerHTML = `<div class="muted">La file est vide — cherchez un titre ci-dessus !</div>`;
+        } else {
+          q.forEach((tr) => {
+            if (!tr || !tr.title) return;
+            const row = document.createElement("div");
+            row.className = "item";
+            const img = document.createElement("img");
+            img.src = tr.thumbnailUrl || "";
+            const meta = document.createElement("div");
+            meta.className = "item-meta";
+            const t = document.createElement("div");
+            t.className = "item-title"; t.textContent = tr.title;
+            const s = document.createElement("div");
+            s.className = "item-sub"; s.textContent = tr.addedBy ? `${tr.artist || ""} • par ${tr.addedBy}` : (tr.artist || "");
+            meta.append(t, s);
+            row.append(img, meta);
+            qList.appendChild(row);
+          });
+        }
+
+        if (pendingSearchId && sessionData.searchRes && sessionData.searchRes[pendingSearchId]) {
+          const res = sessionData.searchRes[pendingSearchId];
+          renderSearchResults(Array.isArray(res.items) ? res.items : []);
+          pendingSearchId = "";
+          clearTimeout(searchTimeout);
+        }
+      }
+
+      function renderSearchResults(items) {
+        const box = $("searchResults");
+        box.innerHTML = "";
+        if (!items.length) {
+          $("searchStatus").textContent = "Aucun résultat trouvé.";
+          return;
+        }
+        $("searchStatus").textContent = "";
+        items.forEach((tr) => {
+          const row = document.createElement("div");
+          row.className = "item";
+          const img = document.createElement("img");
+          img.src = tr.thumbnailUrl || "";
+          const meta = document.createElement("div");
+          meta.className = "item-meta";
+          const t = document.createElement("div");
+          t.className = "item-title"; t.textContent = tr.title || "";
+          const s = document.createElement("div");
+          s.className = "item-sub"; s.textContent = tr.artist || "";
+          meta.append(t, s);
+
+          const acts = document.createElement("div");
+          acts.className = "item-actions";
+          const bAdd = document.createElement("button");
+          bAdd.className = "pill-mini"; bAdd.textContent = "+ File";
+          bAdd.onclick = () => sendTrackCmd("enqueue", tr);
+          const bNext = document.createElement("button");
+          bNext.className = "pill-mini"; bNext.textContent = "Suivant";
+          bNext.onclick = () => sendTrackCmd("play_next", tr);
+          const bPlay = document.createElement("button");
+          bPlay.className = "pill-mini main"; bPlay.textContent = "▶";
+          bPlay.onclick = () => sendTrackCmd("play_now", tr);
+          acts.append(bAdd, bNext, bPlay);
+
+          row.append(img, meta, acts);
+          box.appendChild(row);
+        });
+      }
+
+      async function sendCmd(payload) {
+        if (!joined) return;
+        touchActivity();
+        const cid = "c_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+        await rtdbPut(`cmd/${cid}`, { ...payload, by: guestName, gid: guestId, at: Date.now() });
+      }
+      async function sendTrackCmd(type, tr) {
+        await sendCmd({ type, videoId: tr.videoId, title: tr.title, artist: tr.artist || "", thumbnailUrl: tr.thumbnailUrl || "" });
+        toast(type === "play_now" ? `Lecture : ${tr.title}` : type === "play_next" ? `À suivre : ${tr.title}` : `Ajouté : ${tr.title}`);
+      }
+
+      function extractVideoId(input) {
+        const m1 = input.match(/[?&]v=([A-Za-z0-9_-]{11})/);
+        if (m1) return m1[1];
+        const m2 = input.match(/youtu\.be\/([A-Za-z0-9_-]{11})/);
+        return m2 ? m2[1] : "";
+      }
+
+      function openSse() {
+        closeSse();
+        es = new EventSource(`${basePath()}.json`);
+        const onEv = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data || "null");
+            if (!msg || typeof msg !== "object") return;
+            applyPatch(String(msg.path || "/"), msg.data);
+            render();
+          } catch {}
+        };
+        es.addEventListener("put", onEv);
+        es.addEventListener("patch", onEv);
+        es.onerror = () => $("statusDot").classList.remove("live");
+      }
+      function closeSse() {
+        if (es) { try { es.close(); } catch {} es = null; }
+        $("statusDot").classList.remove("live");
+      }
+
+      function disconnectCleanly(nextView, title, msg) {
+        if (joined) rtdbDeleteKeepalive(`members/${encodeURIComponent(guestId)}`);
+        joined = false;
+        closeSse();
+        clearInterval(hbTimer);
+        clearInterval(idleTimer);
+        showView(nextView, title, msg);
+      }
+
+      async function join() {
+        activeCode = ($("codeInput").value || params.code).trim().toUpperCase();
+        activeDb = ($("dbInput").value || params.db).trim().replace(/\/+$/, "");
+        guestName = ($("nameInput").value || "").trim().slice(0, 28) || "Invité";
+        localStorage.setItem("bcp_play_name", guestName);
+        $("joinError").textContent = "";
+        if (!activeCode || !activeDb) {
+          $("joinError").textContent = "Code de session ou base Firebase manquant.";
+          return;
+        }
+        $("joinBtn").disabled = true;
+        try {
+          const snapRes = await fetch(`${basePath()}.json`);
+          const snap = snapRes.ok ? await snapRes.json() : null;
+          if (!snap || snap.active !== true) {
+            $("joinError").textContent = "Session introuvable ou terminée.";
+            return;
+          }
+          const count = snap.members ? Object.keys(snap.members).length : 0;
+          if (count >= MAX_MEMBERS && !(snap.members && snap.members[guestId])) {
+            $("joinError").textContent = "Session complète (max 20 participants).";
+            return;
+          }
+          sessionData = snap;
+          await rtdbPut(`members/${encodeURIComponent(guestId)}`, {
+            id: guestId, name: guestName, isHost: false, via: "web",
+            joinedAt: Date.now(), lastActiveAt: Date.now(),
+          });
+          joined = true;
+          touchActivity();
+          showView("session");
+          render();
+          openSse();
+
+          clearInterval(hbTimer);
+          hbTimer = setInterval(() => {
+            if (!joined || document.visibilityState === "hidden") return;
+            if (Date.now() - lastActivityAt < INACTIVITY_MS) {
+              rtdbPatch(`members/${encodeURIComponent(guestId)}`, { lastActiveAt: Date.now() }).catch(() => {});
+            }
+          }, HEARTBEAT_MS);
+
+          clearInterval(idleTimer);
+          idleTimer = setInterval(() => {
+            if (joined && Date.now() - lastActivityAt >= INACTIVITY_MS) {
+              disconnectCleanly("ended", "Déconnecté pour inactivité", "Aucune interaction depuis 1 h.");
+            }
+          }, 30_000);
+        } catch (err) {
+          $("joinError").textContent = "Connexion impossible. Vérifiez les règles Firebase /play.";
+        } finally {
+          $("joinBtn").disabled = false;
+        }
+      }
+
+      $("joinBtn").onclick = join;
+      $("rejoinBtn").onclick = () => showView("join");
+      $("leaveBtn").onclick = () => disconnectCleanly("ended", "Session quittée", "Vous avez quitté la session BitChord+ Play.");
+      $("prevBtn").onclick = () => { sendCmd({ type: "prev" }); toast("Piste précédente"); };
+      $("playPauseBtn").onclick = () => { sendCmd({ type: "toggle_play" }); };
+      $("nextBtn").onclick = () => { sendCmd({ type: "next" }); toast("Piste suivante"); };
+
+      $("searchForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const q = $("searchInput").value.trim();
+        if (!q || !joined) return;
+        const vid = extractVideoId(q);
+        if (vid) {
+          await sendTrackCmd("enqueue", { videoId: vid, title: "Titre YouTube Music", artist: "Lien partagé", thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` });
+          $("searchInput").value = "";
+          return;
+        }
+        touchActivity();
+        pendingSearchId = "q_" + Math.random().toString(36).slice(2, 10);
+        $("searchStatus").textContent = "Recherche sur YouTube Music…";
+        $("searchResults").innerHTML = "";
+        await rtdbPut(`searchReq/${pendingSearchId}`, { q: q.slice(0, 100), gid: guestId, at: Date.now() });
+        clearTimeout(searchTimeout);
+        searchTimeout = setTimeout(() => {
+          if (pendingSearchId) {
+            $("searchStatus").textContent = "L’hôte met du temps à répondre… vérifiez qu’il est bien en ligne.";
+            pendingSearchId = "";
+          }
+        }, 12_000);
+      };
+
+      window.addEventListener("pagehide", () => { if (joined) rtdbDeleteKeepalive(`members/${encodeURIComponent(guestId)}`); closeSse(); });
+      window.addEventListener("beforeunload", () => { if (joined) rtdbDeleteKeepalive(`members/${encodeURIComponent(guestId)}`); closeSse(); });
+      document.addEventListener("visibilitychange", () => {
+        if (!joined) return;
+        if (document.visibilityState === "hidden") {
+          hiddenAt = Date.now();
+          hiddenPauseTimer = setTimeout(() => closeSse(), 3 * 60 * 1000);
+        } else {
+          clearTimeout(hiddenPauseTimer);
+          if (Date.now() - lastActivityAt >= INACTIVITY_MS) {
+            disconnectCleanly("ended", "Déconnecté pour inactivité", "Aucune interaction depuis 1 h.");
+          } else if (!es || es.readyState === 2) {
+            openSse();
+          }
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

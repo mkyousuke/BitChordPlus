@@ -129,7 +129,12 @@ import java.util.concurrent.atomic.AtomicLong
 import com.music.bitchord.data.Http
 import com.music.bitchord.auth.SignedIn
 import com.music.bitchord.data.LikeState
+import com.music.bitchord.plus.BitChordPlayManager
+import com.music.bitchord.plus.BitChordPlayQr
+import com.music.bitchord.plus.BitChordPlayRole
 import com.music.bitchord.plus.LikedSongsCache
+import com.music.bitchord.plus.PlayNowPlaying
+import com.music.bitchord.plus.PlayTrack
 import com.music.bitchord.plus.hasOnlineIdentity
 import com.music.bitchord.plus.resolveMobileSongLikeStatus
 import com.music.bitchord.data.NerdStats
@@ -245,6 +250,11 @@ const val ACTION_COMMIT_RADIO_QUEUE = "com.music.bitchord.action.COMMIT_RADIO_QU
 
 /** Session command behind the player menu's "Upgrade quality". */
 const val ACTION_UPGRADE_QUALITY = "com.music.bitchord.action.UPGRADE_QUALITY"
+
+/** Session actions exposed to Android Auto for BitChord+ Play (SharePlay / Car Jam). */
+const val ACTION_BITCHORD_PLAY_START = "com.music.bitchord.action.BITCHORD_PLAY_START"
+const val ACTION_BITCHORD_PLAY_QR = "com.music.bitchord.action.BITCHORD_PLAY_QR"
+const val ACTION_BITCHORD_PLAY_STOP = "com.music.bitchord.action.BITCHORD_PLAY_STOP"
 
 /**
  * App-side gate for explicit quality retries.
@@ -877,6 +887,179 @@ class PlaybackService : MediaLibraryService() {
     private val queueRemoveEntriesUndoCommand = SessionCommand(ACTION_QUEUE_REMOVE_ENTRIES_WITH_UNDO, Bundle.EMPTY)
     private val queueClearUndoCommand = SessionCommand(ACTION_QUEUE_CLEAR_WITH_UNDO, Bundle.EMPTY)
     private val queueUndoCommand = SessionCommand(ACTION_QUEUE_UNDO, Bundle.EMPTY)
+    private val bitChordPlayStartCommand = SessionCommand(ACTION_BITCHORD_PLAY_START, Bundle.EMPTY)
+    private val bitChordPlayQrCommand = SessionCommand(ACTION_BITCHORD_PLAY_QR, Bundle.EMPTY)
+    private val bitChordPlayStopCommand = SessionCommand(ACTION_BITCHORD_PLAY_STOP, Bundle.EMPTY)
+
+    @Volatile
+    private var lastBitChordPlaySnapshot: Pair<PlayNowPlaying?, List<PlayTrack>> = null to emptyList()
+
+    private fun PlayTrack.toSong(): Song = Song(
+        videoId = videoId,
+        title = title.ifBlank { "Titre" },
+        artist = artist.ifBlank { "Artiste" },
+        thumbnailUrl = thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+    )
+
+    private fun Song.toPlayTrack(): PlayTrack = PlayTrack(
+        videoId = videoId,
+        title = title,
+        artist = artist,
+        thumbnailUrl = thumbnailUrl.orEmpty().ifBlank {
+            if (videoId.isNotBlank() && !videoId.startsWith("content://") && !videoId.startsWith("file://")) {
+                "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            } else ""
+        },
+        addedBy = BitChordPlayManager.addedByFor(videoId) ?: BitChordPlayManager.state.value.hostName,
+    )
+
+    private fun publishBitChordPlaySnapshot() {
+        val exoPlayer = player ?: return
+        val current = exoPlayer.currentMediaItem?.toSong()
+        val nowPlaying = current?.let {
+            val tr = it.toPlayTrack()
+            PlayNowPlaying(
+                videoId = tr.videoId,
+                title = tr.title,
+                artist = tr.artist,
+                thumbnailUrl = tr.thumbnailUrl,
+                isPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady,
+                addedBy = tr.addedBy,
+            )
+        }
+        val curIdx = exoPlayer.currentMediaItemIndex
+        val upcoming = if (curIdx >= 0 && curIdx + 1 < exoPlayer.mediaItemCount) {
+            (curIdx + 1 until (curIdx + 26).coerceAtMost(exoPlayer.mediaItemCount)).mapNotNull { idx ->
+                val song = exoPlayer.getMediaItemAt(idx).toSong()
+                song.takeIf { it.videoId.isNotBlank() }?.toPlayTrack()
+            }
+        } else {
+            emptyList()
+        }
+        lastBitChordPlaySnapshot = nowPlaying to upcoming
+        if (BitChordPlayManager.isHostActive) {
+            BitChordPlayManager.publishHostPlayback(nowPlaying, upcoming)
+        }
+    }
+
+    private fun createBitChordPlayHostBridge() = object : BitChordPlayManager.HostPlaybackBridge {
+        override fun playNow(track: PlayTrack) {
+            scope.launch(Dispatchers.Main) {
+                val p = player ?: return@launch
+                val song = track.toSong()
+                songCache[song.videoId] = song
+                val item = song.toMediaItem()
+                if (p.mediaItemCount == 0) {
+                    p.setMediaItems(listOf(item), 0, 0L)
+                    p.prepare()
+                    p.play()
+                } else {
+                    val insertAt = (p.currentMediaItemIndex + 1).coerceIn(0, p.mediaItemCount)
+                    p.addMediaItem(insertAt, item)
+                    p.seekTo(insertAt, 0L)
+                    p.prepare()
+                    p.play()
+                }
+                publishBitChordPlaySnapshot()
+            }
+        }
+
+        override fun playNext(track: PlayTrack) {
+            scope.launch(Dispatchers.Main) {
+                val p = player ?: return@launch
+                val song = track.toSong()
+                songCache[song.videoId] = song
+                val timeline = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).toSong() }
+                val at = QueueCoordinator.findUserQueueInsertionIndex(
+                    timeline = timeline,
+                    currentIndex = p.currentMediaItemIndex,
+                    isNext = true,
+                )
+                val queued = with(QueueCoordinator) { song.asQueueEntry(QueueTier.USER_QUEUE) }
+                p.addMediaItem(at, queued.toMediaItem())
+                publishBitChordPlaySnapshot()
+            }
+        }
+
+        override fun enqueue(track: PlayTrack) {
+            scope.launch(Dispatchers.Main) {
+                val p = player ?: return@launch
+                val song = track.toSong()
+                songCache[song.videoId] = song
+                val timeline = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).toSong() }
+                val at = QueueCoordinator.findUserQueueInsertionIndex(
+                    timeline = timeline,
+                    currentIndex = p.currentMediaItemIndex,
+                    isNext = false,
+                )
+                val queued = with(QueueCoordinator) { song.asQueueEntry(QueueTier.USER_QUEUE) }
+                p.addMediaItem(at, queued.toMediaItem())
+                publishBitChordPlaySnapshot()
+            }
+        }
+
+        override fun togglePlayPause() {
+            scope.launch(Dispatchers.Main) {
+                val p = player ?: return@launch
+                if (p.isPlaying) {
+                    p.pause()
+                } else {
+                    if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
+                        p.prepare()
+                    } else if (p.playbackState == Player.STATE_ENDED) {
+                        p.seekToDefaultPosition()
+                    }
+                    p.play()
+                }
+                publishBitChordPlaySnapshot()
+            }
+        }
+
+        override fun skipNext() {
+            scope.launch(Dispatchers.Main) {
+                (mediaSession?.player ?: player)?.seekToNextMediaItem()
+            }
+        }
+
+        override fun skipPrevious() {
+            scope.launch(Dispatchers.Main) {
+                (mediaSession?.player ?: player)?.seekToPrevious()
+            }
+        }
+
+        override fun currentSnapshot(): Pair<PlayNowPlaying?, List<PlayTrack>> = lastBitChordPlaySnapshot
+    }
+
+    private fun handleBitChordPlayAction(action: String) {
+        when (action) {
+            ACTION_BITCHORD_PLAY_START, "play-action:start" -> {
+                if (BitChordPlayManager.isHostActive) {
+                    BitChordPlayManager.toggleQrOverlay()
+                } else if (!BitChordPlayManager.isGuestActive) {
+                    publishBitChordPlaySnapshot()
+                    BitChordPlayManager.startHosting(showQrOnCar = true).onFailure { err ->
+                        Toast.makeText(
+                            applicationContext,
+                            err.message ?: "Impossible de démarrer BitChord+ Play",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+            ACTION_BITCHORD_PLAY_QR, "play-action:qr_toggle" -> {
+                if (BitChordPlayManager.isHostActive) {
+                    BitChordPlayManager.toggleQrOverlay()
+                }
+            }
+            ACTION_BITCHORD_PLAY_STOP, "play-action:stop" -> {
+                if (BitChordPlayManager.isHostActive) {
+                    BitChordPlayManager.stopSession()
+                } else if (BitChordPlayManager.isGuestActive) {
+                    BitChordPlayManager.leaveSession()
+                }
+            }
+        }
+    }
 
     private data class QueueUndoFingerprint(
         val player: ExoPlayer,
@@ -1107,6 +1290,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 submitListenBrainzPlayingNow(song, exoPlayer.currentPosition, durationMs)
             }
+            publishBitChordPlaySnapshot()
 
             // Discord: a pause has to clear the presence, not just stop
             // refreshing it. Discord's countdown runs on its own clock from the
@@ -1143,6 +1327,7 @@ class PlaybackService : MediaLibraryService() {
             // quiet again and the receiver is asked instead.
             if (playWhenReady) player?.let(speakers::onLocalStartedPlaying)
             publishWidgetState(playing = playWhenReady)
+            publishBitChordPlaySnapshot()
             // The only place the *reason* can be read. A party has to tell a
             // pause the listener asked for from one another app imposed, and
             // [Player] does not keep the answer around to be asked later.
@@ -1233,6 +1418,7 @@ class PlaybackService : MediaLibraryService() {
             ensureArtworkBytesLoaded(mediaItem?.mediaMetadata?.artworkUri)
             if (exoPlayer.isPlaying) startLyricsTicker()
             refreshCustomLayouts()
+            publishBitChordPlaySnapshot()
         }
 
         /**
@@ -1349,6 +1535,7 @@ class PlaybackService : MediaLibraryService() {
                 // its old seed memoized. Detect that state at its source and
                 // make the current track eligible for a fresh load.
                 refreshAutoplayIfQueueEmpty()
+                publishBitChordPlaySnapshot()
             }
         }
     }
@@ -2103,6 +2290,31 @@ class PlaybackService : MediaLibraryService() {
         // whose queue is already restored.
         CastController.ensureStarted(this)
         CastController.attach(castPlayback)
+
+        BitChordPlayManager.registerHostBridge(createBitChordPlayHostBridge())
+        scope.launch {
+            combine(
+                BitChordPlayManager.state.map { st ->
+                    Triple(st.active, st.role, "${st.code}|${st.members.size}|${st.shareUrl}")
+                },
+                BitChordPlayManager.isQrOverlayVisible,
+            ) { stateTuple, qrVisible -> stateTuple to qrVisible }
+                .distinctUntilChanged()
+                .collect { (stateTuple, _) ->
+                    val (active, role, _) = stateTuple
+                    if (active && role == BitChordPlayRole.GUEST) {
+                        pauseUnderlyingLocalPlayers()
+                    }
+                    if (active && role == BitChordPlayRole.HOST) {
+                        publishBitChordPlaySnapshot()
+                    }
+                    refreshCustomLayouts()
+                    (mediaSession?.player as? SessionPlayer)?.onPlayOverlayChanged()
+                    mediaSession?.notifyChildrenChanged(MEDIA_ROOT_ID, Int.MAX_VALUE, null)
+                    mediaSession?.notifyChildrenChanged(MEDIA_BITCHORD_PLAY_ID, Int.MAX_VALUE, null)
+                    mediaSession?.notifyChildrenChanged(MEDIA_BITCHORD_PLAY_GUESTS_ID, Int.MAX_VALUE, null)
+                }
+        }
     }
 
     /**
@@ -2157,6 +2369,7 @@ class PlaybackService : MediaLibraryService() {
             if (!key.isNullOrBlank() && key == currentArtworkKey) currentArtworkData else null
         },
         onRequestArtworkBytes = ::ensureArtworkBytesLoaded,
+        isCarConnected = { carControllers.isNotEmpty() },
     )
 
     /**
@@ -2440,7 +2653,38 @@ class PlaybackService : MediaLibraryService() {
                     .setDisplayName(getString(R.string.revert_to_original))
                     .build()
             }
-        return notificationButtons() + listOfNotNull(station, revert)
+        val playState = BitChordPlayManager.state.value
+        val playButtons = when {
+            playState.active && playState.role == BitChordPlayRole.HOST -> listOf(
+                CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(R.drawable.ic_qr_code)
+                    .setSessionCommand(bitChordPlayQrCommand)
+                    .setDisplayName(
+                        if (BitChordPlayManager.isQrOverlayVisible.value) "Masquer QR Play" else "QR BitChord+ Play",
+                    )
+                    .build(),
+                CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(R.drawable.ic_bitchord_play_stop)
+                    .setSessionCommand(bitChordPlayStopCommand)
+                    .setDisplayName("Arrêter Play")
+                    .build(),
+            )
+            playState.active && playState.role == BitChordPlayRole.GUEST -> listOf(
+                CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(R.drawable.ic_bitchord_play_stop)
+                    .setSessionCommand(bitChordPlayStopCommand)
+                    .setDisplayName("Quitter Play")
+                    .build(),
+            )
+            else -> listOf(
+                CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                    .setCustomIconResId(R.drawable.ic_bitchord_play)
+                    .setSessionCommand(bitChordPlayStartCommand)
+                    .setDisplayName("BitChord+ Play")
+                    .build(),
+            )
+        }
+        return notificationButtons() + playButtons + listOfNotNull(station, revert)
     }
 
     /** Android Auto / Automotive controllers currently connected to the session. */
@@ -8821,6 +9065,7 @@ class PlaybackService : MediaLibraryService() {
 
 
     override fun onDestroy() {
+        BitChordPlayManager.registerHostBridge(null)
         YtmConnectClient.onPauseLocalPlayback = null
         YtmConnectClient.onIsLocalPlaying = null
         YtmConnectClient.onLocalHandoffSnapshot = null
@@ -9069,6 +9314,7 @@ class PlaybackService : MediaLibraryService() {
         private val getSubtitle: () -> String?,
         private val getArtworkBytes: (Uri?) -> ByteArray?,
         private val onRequestArtworkBytes: (Uri?) -> Unit,
+        private val isCarConnected: () -> Boolean,
     ) : ForwardingPlayer(player), CastSink {
 
         // The listeners registered through this wrapper, kept so the receiver's
@@ -9438,6 +9684,23 @@ class PlaybackService : MediaLibraryService() {
             listeners.forEach { it.onEvents(this, events) }
         }
 
+        fun onPlayOverlayChanged() {
+            val st = BitChordPlayManager.state.value
+            val key = if (st.active && st.role == BitChordPlayRole.HOST && BitChordPlayManager.isQrOverlayVisible.value && isCarConnected()) {
+                "${st.code}|${st.members.size}|qr"
+            } else {
+                "off"
+            }
+            if (key == lastPlayOverlayKey) return
+            lastPlayOverlayKey = key
+            val meta = getMediaMetadata()
+            listeners.forEach { it.onMediaMetadataChanged(meta) }
+            val events = Player.Events(FlagSet.Builder().add(Player.EVENT_MEDIA_METADATA_CHANGED).build())
+            listeners.forEach { it.onEvents(this, events) }
+        }
+
+        private var lastPlayOverlayKey: String? = null
+
         fun onConnectStateChanged() {
             val st = connectState
             val pc = st.pcState
@@ -9772,6 +10035,19 @@ class PlaybackService : MediaLibraryService() {
         override fun getMediaMetadata(): MediaMetadata {
             if (connectActive) return connectMetadata()
             val base = wrappedPlayer.mediaMetadata
+            if (BitChordPlayManager.isHostActive && BitChordPlayManager.isQrOverlayVisible.value && isCarConnected()) {
+                val st = BitChordPlayManager.state.value
+                val qrBytes = BitChordPlayQr.generateJpegBytes(st.shareUrl)
+                if (qrBytes != null) {
+                    val baseTitle = base.title?.toString()?.takeIf { it.isNotBlank() }
+                    return base.buildUpon().apply {
+                        setTitle(if (baseTitle != null) "QR ${st.code} · $baseTitle" else "BitChord+ Play · ${st.code}")
+                        setArtist("Scannez le QR · ${st.members.size} participant${if (st.members.size > 1) "s" else ""}")
+                        setSubtitle("BitChord+ Play · Touchez QR pour pochette")
+                        setArtworkData(qrBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }.build()
+                }
+            }
             val subtitle = getSubtitle()
             val artBytes = getArtworkBytes(base.artworkUri)
             if (subtitle.isNullOrBlank() && artBytes == null) return base
@@ -9895,6 +10171,9 @@ class PlaybackService : MediaLibraryService() {
                 .add(queueRemoveEntriesUndoCommand)
                 .add(queueClearUndoCommand)
                 .add(queueUndoCommand)
+                .add(bitChordPlayStartCommand)
+                .add(bitChordPlayQrCommand)
+                .add(bitChordPlayStopCommand)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
@@ -9966,6 +10245,8 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_TOGGLE_AUTOPLAY -> toggleAutoplayFromNotification()
                 ACTION_TOGGLE_SHUFFLE -> toggleShuffleFromSession()
                 ACTION_START_STATION -> startStationFromSession()
+                ACTION_BITCHORD_PLAY_START, ACTION_BITCHORD_PLAY_QR, ACTION_BITCHORD_PLAY_STOP ->
+                    handleBitChordPlayAction(customCommand.customAction)
                 ACTION_REVERT_TO_ORIGINAL -> revertCurrentToOriginal()
                 ACTION_SWAP_TO_VERSION -> swapCurrentToVersion(args)
                 ACTION_BEGIN_RADIO_QUEUE -> beginRadioQueue()
@@ -10062,13 +10343,123 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future(Dispatchers.IO) {
             val isGridFolder = parentId == MEDIA_ROOT_ID || parentId == MEDIA_PLAYLISTS_ID
             val items: List<MediaItem> = when (parentId) {
-                MEDIA_ROOT_ID -> listOf(
-                    createFolderItem(MEDIA_QUICK_PICKS_ID, getString(R.string.auto_quick_picks), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS),
-                    createFolderItem(MEDIA_RECENTS_ID, getString(R.string.auto_recents), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS),
-                    createFolderItem(MEDIA_PLAYLISTS_ID, getString(R.string.playlists), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS, isGrid = true),
-                    createFolderItem(MEDIA_LIKED_ID, getString(R.string.auto_liked), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS),
-                    createFolderItem(MEDIA_MORE_ID, getString(R.string.more), folderType = MediaMetadata.FOLDER_TYPE_MIXED),
-                )
+                MEDIA_ROOT_ID -> {
+                    val playSt = BitChordPlayManager.state.value
+                    listOf(
+                        createFolderItem(
+                            MEDIA_BITCHORD_PLAY_ID,
+                            "BitChord+ Play",
+                            subtitle = if (playSt.active) "Session ${playSt.code} · ${playSt.members.size} connecté(s)" else "Partager la lecture (QR)",
+                            folderType = MediaMetadata.FOLDER_TYPE_MIXED,
+                        ),
+                        createFolderItem(MEDIA_QUICK_PICKS_ID, getString(R.string.auto_quick_picks), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS),
+                        createFolderItem(MEDIA_RECENTS_ID, getString(R.string.auto_recents), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS),
+                        createFolderItem(MEDIA_PLAYLISTS_ID, getString(R.string.playlists), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS, isGrid = true),
+                        createFolderItem(MEDIA_LIKED_ID, getString(R.string.auto_liked), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS),
+                        createFolderItem(MEDIA_MORE_ID, getString(R.string.more), folderType = MediaMetadata.FOLDER_TYPE_MIXED),
+                    )
+                }
+                MEDIA_BITCHORD_PLAY_ID -> {
+                    val playSt = BitChordPlayManager.state.value
+                    val listStyle = buildContentStyleBundle(CONTENT_STYLE_LIST_ITEM_HINT_VALUE, CONTENT_STYLE_LIST_ITEM_HINT_VALUE)
+                    when {
+                        !playSt.active -> listOf(
+                            MediaItem.Builder()
+                                .setMediaId("play-action:start")
+                                .setMediaMetadata(
+                                    MediaMetadata.Builder()
+                                        .setTitle("Démarrer BitChord+ Play (QR)")
+                                        .setSubtitle("Créer une session SharePlay sans compte pour la voiture")
+                                        .setIsBrowsable(false)
+                                        .setIsPlayable(true)
+                                        .setExtras(listStyle)
+                                        .build(),
+                                )
+                                .build(),
+                        )
+                        playSt.role == BitChordPlayRole.HOST -> {
+                            val qrBytes = BitChordPlayQr.generateJpegBytes(playSt.shareUrl)
+                            val qrVisible = BitChordPlayManager.isQrOverlayVisible.value
+                            listOf(
+                                MediaItem.Builder()
+                                    .setMediaId("play-action:qr_toggle")
+                                    .setMediaMetadata(
+                                        MediaMetadata.Builder()
+                                            .setTitle(if (qrVisible) "Masquer le QR sur le lecteur" else "Afficher le QR sur le lecteur")
+                                            .setSubtitle("Code ${playSt.code} · Scannez pour rejoindre")
+                                            .apply {
+                                                if (qrBytes != null) {
+                                                    setArtworkData(qrBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                                                }
+                                            }
+                                            .setIsBrowsable(false)
+                                            .setIsPlayable(true)
+                                            .setExtras(listStyle)
+                                            .build(),
+                                    )
+                                    .build(),
+                                createFolderItem(
+                                    MEDIA_BITCHORD_PLAY_GUESTS_ID,
+                                    "Participants (${playSt.members.size}/${BitChordPlayManager.MAX_MEMBERS})",
+                                    subtitle = playSt.members.joinToString(", ") { it.name }.take(80),
+                                    folderType = MediaMetadata.FOLDER_TYPE_MIXED,
+                                ),
+                                MediaItem.Builder()
+                                    .setMediaId("play-action:stop")
+                                    .setMediaMetadata(
+                                        MediaMetadata.Builder()
+                                            .setTitle("Arrêter BitChord+ Play")
+                                            .setSubtitle("Met fin à la session (${playSt.members.size} connecté(s))")
+                                            .setIsBrowsable(false)
+                                            .setIsPlayable(true)
+                                            .setExtras(listStyle)
+                                            .build(),
+                                    )
+                                    .build(),
+                            )
+                        }
+                        else -> listOf(
+                            createInfoItem(
+                                "msg:play_guest_info",
+                                "Session de ${playSt.hostName.ifBlank { "l’hôte" }}",
+                                "Code ${playSt.code} · Ajouts envoyés sur le lecteur hôte",
+                            ),
+                            createFolderItem(
+                                MEDIA_BITCHORD_PLAY_GUESTS_ID,
+                                "Participants (${playSt.members.size})",
+                                subtitle = playSt.members.joinToString(", ") { it.name }.take(80),
+                                folderType = MediaMetadata.FOLDER_TYPE_MIXED,
+                            ),
+                            MediaItem.Builder()
+                                .setMediaId("play-action:stop")
+                                .setMediaMetadata(
+                                    MediaMetadata.Builder()
+                                        .setTitle("Quitter BitChord+ Play")
+                                        .setSubtitle("Reprendre la lecture locale normale")
+                                        .setIsBrowsable(false)
+                                        .setIsPlayable(true)
+                                        .setExtras(listStyle)
+                                        .build(),
+                                )
+                                .build(),
+                        )
+                    }
+                }
+                MEDIA_BITCHORD_PLAY_GUESTS_ID -> {
+                    val members = BitChordPlayManager.state.value.members
+                    if (members.isEmpty()) {
+                        listOf(createInfoItem("msg:play_no_members", "Aucun participant", "Partagez le QR code"))
+                    } else {
+                        members.map { m ->
+                            val roleLabel = when {
+                                m.isHost -> "Hôte (lecteur principal)"
+                                m.via == "web" -> "Passager · Web YT Music"
+                                else -> "Passager · App BitChord+"
+                            }
+                            createInfoItem("msg:play_member:${m.id}", m.name, roleLabel)
+                        }
+                    }
+                }
                 MEDIA_MORE_ID -> listOf(
                     createFolderItem(MEDIA_DOWNLOADS_ID, getString(R.string.downloads), folderType = MediaMetadata.FOLDER_TYPE_MIXED),
                     createFolderItem(MEDIA_LOCAL_MUSIC_ID, getString(R.string.local_music), folderType = MediaMetadata.FOLDER_TYPE_MIXED),
@@ -10274,6 +10665,8 @@ class PlaybackService : MediaLibraryService() {
                 MEDIA_PLAYLISTS_ID -> createFolderItem(MEDIA_PLAYLISTS_ID, getString(R.string.playlists), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS, isGrid = true)
                 MEDIA_MORE_ID -> createFolderItem(MEDIA_MORE_ID, getString(R.string.more), folderType = MediaMetadata.FOLDER_TYPE_MIXED)
                 MEDIA_LIKED_ID -> createFolderItem(MEDIA_LIKED_ID, getString(R.string.auto_liked), folderType = MediaMetadata.FOLDER_TYPE_PLAYLISTS)
+                MEDIA_BITCHORD_PLAY_ID -> createFolderItem(MEDIA_BITCHORD_PLAY_ID, "BitChord+ Play")
+                MEDIA_BITCHORD_PLAY_GUESTS_ID -> createFolderItem(MEDIA_BITCHORD_PLAY_GUESTS_ID, "Participants")
                 MEDIA_DOWNLOADS_ID -> createFolderItem(MEDIA_DOWNLOADS_ID, getString(R.string.downloads))
                 MEDIA_LOCAL_MUSIC_ID -> createFolderItem(MEDIA_LOCAL_MUSIC_ID, getString(R.string.local_music))
                 "msg:login_required" -> createLoginPromptItem()
@@ -10418,6 +10811,12 @@ class PlaybackService : MediaLibraryService() {
             val selected = (if (startIndex in mediaItems.indices) mediaItems[startIndex] else null)
                 ?: mediaItems.singleOrNull()
                 ?: mediaItems.firstOrNull { it.mediaId.startsWith("auto-browse:") }
+            if (selected?.mediaId?.startsWith("play-action:") == true) {
+                withContext(Dispatchers.Main) {
+                    handleBitChordPlayAction(selected.mediaId)
+                }
+                throw IllegalStateException("BitChord+ Play action handled")
+            }
             if (selected?.mediaId?.startsWith("auto-browse:") == true) {
                 val (context, index) = try {
                     autoBrowseSelection(selected.mediaId)
@@ -10855,6 +11254,8 @@ class PlaybackService : MediaLibraryService() {
 
     private companion object {
         const val MEDIA_ROOT_ID = "root"
+        const val MEDIA_BITCHORD_PLAY_ID = "bitchord_play"
+        const val MEDIA_BITCHORD_PLAY_GUESTS_ID = "bitchord_play_guests"
         const val MEDIA_RECENTS_ID = "recents"
         const val MEDIA_QUICK_PICKS_ID = "quick_picks"
         const val MEDIA_PLAYLISTS_ID = "playlists"
@@ -10871,6 +11272,7 @@ class PlaybackService : MediaLibraryService() {
         const val MAX_AUTO_SEARCH_CACHE_ENTRIES = 20
 
         val ROOT_CHILDREN: List<String> = listOf(
+            MEDIA_BITCHORD_PLAY_ID,
             MEDIA_QUICK_PICKS_ID,
             MEDIA_RECENTS_ID,
             MEDIA_PLAYLISTS_ID,

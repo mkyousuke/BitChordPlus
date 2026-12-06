@@ -437,6 +437,9 @@ dependencies {
     implementation("org.mozilla:rhino:1.8.1")
     implementation("org.mozilla:rhino-engine:1.8.1")
 
+    // ---- On-device QR code bitmap generation for BitChord+ Play ----
+    implementation("com.google.zxing:core:3.5.3")
+
     // ---- Auth/session storage ----
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 

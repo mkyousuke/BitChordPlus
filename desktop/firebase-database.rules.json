@@ -8,6 +8,34 @@
         ".write": "auth != null"
       }
     },
+    "play": {
+      ".read": false,
+      ".write": false,
+      "$sessionCode": {
+        ".read": "$sessionCode.length >= 6 && $sessionCode.length <= 16",
+        ".write": "$sessionCode.length >= 6 && $sessionCode.length <= 16",
+        "members": {
+          "$guestId": {
+            ".validate": "!newData.exists() || (newData.hasChildren(['id', 'name']) && newData.child('id').isString() && newData.child('id').val().length <= 64 && newData.child('name').isString() && newData.child('name').val().length <= 40)"
+          }
+        },
+        "cmd": {
+          "$cmdId": {
+            ".validate": "!newData.exists() || (newData.hasChildren(['type', 'at']) && newData.child('type').isString() && newData.child('type').val().length <= 24 && newData.child('at').isNumber())"
+          }
+        },
+        "searchReq": {
+          "$reqId": {
+            ".validate": "!newData.exists() || (newData.hasChildren(['q', 'at']) && newData.child('q').isString() && newData.child('q').val().length <= 120 && newData.child('at').isNumber())"
+          }
+        },
+        "searchRes": {
+          "$reqId": {
+            ".validate": "!newData.exists() || (newData.hasChildren(['at']) && newData.child('at').isNumber())"
+          }
+        }
+      }
+    },
     "rooms": {
       "$roomCode": {
         ".read": "auth != null && $roomCode.length >= 4 && $roomCode.length <= 32",
@@ -39,7 +67,7 @@
             "lastPing": { ".validate": "newData.isNumber()" }
           },
           "state": {
-            ".validate": "newData.isObject() && newData.child('lastUpdated').isNumber()"
+            ".validate": "newData.hasChild('lastUpdated') && newData.child('lastUpdated').isNumber()"
           }
         },
         "phoneCommand": {
@@ -47,10 +75,10 @@
         },
         "pc": {
           "info": {
-            ".validate": "newData.isObject()"
+            ".validate": "newData.hasChildren()"
           },
           "state": {
-            ".validate": "newData.isObject()"
+            ".validate": "newData.hasChildren()"
           }
         },
         "command": {
@@ -66,7 +94,7 @@
               },
               "months": {
                 "$ym": {
-                  ".validate": "$ym.matches(/^\\d{4}-\\d{2}$/) && newData.isObject()"
+                  ".validate": "$ym.matches(/^\\d{4}-\\d{2}$/) && newData.hasChildren()"
                 }
               }
             }

@@ -33,7 +33,7 @@
 
 ## Repository Layout (GPL-3.0 Monorepo)
 
-- **`app/` · `shared/` · `sharedUi/` · `wearos/` · `tv/`** : Android application (BitChord fork, **v1.24.1**).
+- **`app/` · `shared/` · `sharedUi/` · `wearos/` · `tv/`** : Android application (BitChord fork, **v1.25**).
 - **[`desktop/`](desktop/)** : Standalone Desktop application for **Windows (`.exe`) & macOS Apple Silicon (`.app`/`.zip`)** (**v4.2.2**, React + Vite + Node.js server + WebView2 / WKWebView).
 - **[`firebase-database.rules.json`](firebase-database.rules.json)** : Official Firebase Realtime Database security rules template to import into your Firebase project.
 
@@ -53,6 +53,7 @@
 
 ##### Ecosystem, Connect & Cloud
 - **BitChord+ Connect (PC / macOS ↔ Android)** — Real-time bidirectional playback control, shared queue syncing, live status mirroring, and exact track & timestamp handoff between devices.
+- **BitChord+ Play (SharePlay & Android Auto QR Car Jam)** — Zero-account collaborative playback right from **Android Auto** or the mobile player: scan the live QR code (displayed straight on the car screen), browse/search YouTube Music via the Web App (`docs/play/`) or natively inside BitChord+ (with auto-detected deep links & a persistent **BitChord+ Play** banner), and control/queue tracks on the Host speaker with automatic 1-hour inactivity eviction.
 - **Firebase Auth & Cloud Sync** — Email/Password Firebase security (`auth != null`), automatic Cloud Replay backups, **real-time bidirectional Library Sync** (pins, folders, & recency across PC and Android), and unified **PC + Mobile Replay stats**.
 - **Onboarding & Auto-Updates** — First-install wizard introducing key features & Firebase setup, plus automatic GitHub update alerts (BitChord+ & upstream BitChord).
 - **4 Consistent Languages** — Full English, French, Spanish, and Portuguese UI across both Android and Desktop (including localized YouTube Music `hl` shelves).
@@ -116,6 +117,34 @@ Follow these 5 simple steps:
              ".write": "auth != null"
            }
          },
+         "play": {
+           ".read": false,
+           ".write": false,
+           "$sessionCode": {
+             ".read": "$sessionCode.length >= 6 && $sessionCode.length <= 16",
+             ".write": "$sessionCode.length >= 6 && $sessionCode.length <= 16",
+             "members": {
+               "$guestId": {
+                 ".validate": "!newData.exists() || (newData.hasChildren(['id', 'name']) && newData.child('id').isString() && newData.child('id').val().length <= 64 && newData.child('name').isString() && newData.child('name').val().length <= 40)"
+               }
+             },
+             "cmd": {
+               "$cmdId": {
+                 ".validate": "!newData.exists() || (newData.hasChildren(['type', 'at']) && newData.child('type').isString() && newData.child('type').val().length <= 24 && newData.child('at').isNumber())"
+               }
+             },
+             "searchReq": {
+               "$reqId": {
+                 ".validate": "!newData.exists() || (newData.hasChildren(['q', 'at']) && newData.child('q').isString() && newData.child('q').val().length <= 120 && newData.child('at').isNumber())"
+               }
+             },
+             "searchRes": {
+               "$reqId": {
+                 ".validate": "!newData.exists() || (newData.hasChildren(['at']) && newData.child('at').isNumber())"
+               }
+             }
+           }
+         },
          "rooms": {
            "$roomCode": {
              ".read": "auth != null && $roomCode.length >= 4 && $roomCode.length <= 32",
@@ -143,7 +172,7 @@ Follow these 5 simple steps:
 
 <a href="https://github.com/mkyousuke/BitChordPlus/releases" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/android/cozy.svg" alt="Download BitChord+ Releases" height="55"/></a>
 
-- **Android (APK)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`v1.24.1`)
+- **Android (APK)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`v1.25`)
 - **Windows (Standalone `.exe`) & macOS Apple Silicon (`.zip`)** : [BitChord+ Releases](https://github.com/mkyousuke/BitChordPlus/releases) (`desktop-v4.2.2`)
 
 </div>

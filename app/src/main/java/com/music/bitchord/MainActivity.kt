@@ -375,6 +375,12 @@ import com.music.bitchord.ui.screens.sortedForExplore
 import com.music.bitchord.ui.screens.LibraryItemsOrderSheet
 import com.music.bitchord.ui.screens.LibrarySectionOrderSheet
 import com.music.bitchord.ui.screens.shelfItemKey
+import com.music.bitchord.plus.BitChordPlayBanner
+import com.music.bitchord.plus.BitChordPlayLink
+import com.music.bitchord.plus.BitChordPlayManager
+import com.music.bitchord.plus.BitChordPlayRole
+import com.music.bitchord.plus.BitChordPlaySheet
+import com.music.bitchord.plus.BitChordPlayState
 import com.music.bitchord.ui.connect.YtmConnectSheet
 import com.music.bitchord.data.connect.LocalHandoffSnapshot
 import com.music.bitchord.data.connect.YtmConnectClient
@@ -471,6 +477,7 @@ class MainActivity : AppCompatActivity() {
         // the request already standing by the time BitChordApp first reads it.
         runCatching { PlayerDeepLink.consume(intent) }
         runCatching { JamInviteLink.consume(intent) }
+        runCatching { BitChordPlayLink.consume(intent) }
         // Likewise for a link tapped or shared from another app — see [MusicLink].
         runCatching { MusicLink.consume(intent) }
         setContent {
@@ -591,6 +598,7 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         runCatching { PlayerDeepLink.consume(intent) }
         runCatching { JamInviteLink.consume(intent) }
+        runCatching { BitChordPlayLink.consume(intent) }
         runCatching { MusicLink.consume(intent) }
     }
 }
@@ -1276,9 +1284,29 @@ private fun BitChordApp(
     // Folded into the buffering flag every play button already answers to, since
     // to a listener the two are the same fact: it is coming, wait.
     val awaitingPartyStart by ListenTogether.awaitingStart.collectAsStateWithLifecycle()
+    val bitChordPlayState by BitChordPlayManager.state.collectAsStateWithLifecycle()
+    val isPlayGuest = bitChordPlayState.active && bitChordPlayState.role == BitChordPlayRole.GUEST
+    val playGuestSong = remember(bitChordPlayState.nowPlaying) {
+        bitChordPlayState.nowPlaying?.takeIf { it.videoId.isNotBlank() }?.let { np ->
+            Song(
+                videoId = np.videoId,
+                title = np.title.ifBlank { "BitChord+ Play" },
+                artist = np.artist.ifBlank { bitChordPlayState.hostName },
+                thumbnailUrl = np.thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/${np.videoId}/hqdefault.jpg" },
+            )
+        }
+    }
     val playPauseBusy = player.isLoading || awaitingPartyStart
-    val effectiveMiniSong = if (isPcTarget) pcSong else player.song
-    val effectivePlaying = if (isPcTarget) connectState.pcState.isPlaying else player.isPlaying
+    val effectiveMiniSong = when {
+        isPlayGuest -> playGuestSong ?: player.song
+        isPcTarget -> pcSong
+        else -> player.song
+    }
+    val effectivePlaying = when {
+        isPlayGuest -> bitChordPlayState.nowPlaying?.isPlaying == true
+        isPcTarget -> connectState.pcState.isPlaying
+        else -> player.isPlaying
+    }
     val effectiveDurationMs = if (isPcTarget) {
         connectState.pcState.duration.coerceAtLeast(0) * 1000L
     } else {
@@ -1310,6 +1338,22 @@ private fun BitChordApp(
     LaunchedEffect(Unit) {
         YtmConnectClient.openSheetRequests.collect {
             forkUi.showConnectSheet = true
+        }
+    }
+    val incomingPlayInvite by BitChordPlayLink.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingPlayInvite) {
+        val invite = incomingPlayInvite ?: return@LaunchedEffect
+        BitChordPlayManager.joinAsGuest(
+            rawCode = invite.code,
+            rawFirebaseUrl = invite.firebaseUrl,
+        )
+        dismissPlayer()
+        forkUi.showBitChordPlaySheet = true
+        BitChordPlayLink.handled()
+    }
+    LaunchedEffect(Unit) {
+        BitChordPlayManager.notices.collect { message ->
+            showQueueNotice(message)
         }
     }
     LaunchedEffect(queueNotice?.id) {
@@ -1350,7 +1394,9 @@ private fun BitChordApp(
      */
     val togglePlayPause: () -> Unit = {
         val pcActive = YtmConnectClient.state.value.let { it.enabled && it.target == PlaybackTarget.PC }
-        if (pcActive) {
+        if (BitChordPlayManager.isGuestActive) {
+            BitChordPlayManager.sendControl("toggle_play")
+        } else if (pcActive) {
             YtmConnectClient.togglePlay()
         } else controller?.let { c ->
             val party = ListenTogether.state.value
@@ -1370,11 +1416,19 @@ private fun BitChordApp(
     }
     val effectiveNext: () -> Unit = {
         val pcActive = YtmConnectClient.state.value.let { it.enabled && it.target == PlaybackTarget.PC }
-        if (pcActive) YtmConnectClient.next() else controller?.seekToNextMediaItem()
+        when {
+            BitChordPlayManager.isGuestActive -> BitChordPlayManager.sendControl("next")
+            pcActive -> YtmConnectClient.next()
+            else -> controller?.seekToNextMediaItem()
+        }
     }
     val effectivePrevious: () -> Unit = {
         val pcActive = YtmConnectClient.state.value.let { it.enabled && it.target == PlaybackTarget.PC }
-        if (pcActive) YtmConnectClient.prev() else controller?.seekToPrevious()
+        when {
+            BitChordPlayManager.isGuestActive -> BitChordPlayManager.sendControl("prev")
+            pcActive -> YtmConnectClient.prev()
+            else -> controller?.seekToPrevious()
+        }
     }
     val shuffleEnabled by QueueShuffle.enabled.collectAsStateWithLifecycle()
     // For the version switch's "there is no other version" notice.
@@ -1770,6 +1824,18 @@ private fun BitChordApp(
         }
         val songs = allSongs.filterNot { it.isUnresolvedSpotify }
         val index = songs.indexOf(allSongs.getOrNull(allIndex)).coerceAtLeast(0)
+        if (BitChordPlayManager.isGuestActive) {
+            val selected = songs.getOrNull(index) ?: songs.firstOrNull()
+            if (selected == null || selected.videoId.isBlank() ||
+                selected.videoId.startsWith("content://") || selected.videoId.startsWith("file://")
+            ) {
+                showQueueNotice("Ce fichier local ne peut être lu que sur ce téléphone")
+            } else {
+                BitChordPlayManager.sendPlayNow(selected)
+                showQueueNotice("Envoyé sur BitChord+ Play")
+            }
+            return
+        }
         if (YtmConnectClient.state.value.let { it.enabled && it.target == PlaybackTarget.PC }) {
             val playable = songs.filterNot {
                 it.videoId.isBlank() || it.videoId.startsWith("content://") || it.videoId.startsWith("file://")
@@ -2071,7 +2137,14 @@ private fun BitChordApp(
         )
     }
     val addToQueue: (Song) -> Unit = { song ->
-        if (YtmConnectClient.state.value.let { it.enabled && it.target == PlaybackTarget.PC }) {
+        if (BitChordPlayManager.isGuestActive) {
+            if (song.videoId.startsWith("content://") || song.videoId.startsWith("file://")) {
+                showQueueNotice("Ce fichier local ne peut être lu que sur ce téléphone")
+            } else {
+                BitChordPlayManager.sendEnqueue(song)
+                showQueueNotice("Ajouté à la file BitChord+ Play")
+            }
+        } else if (YtmConnectClient.state.value.let { it.enabled && it.target == PlaybackTarget.PC }) {
             if (song.videoId.startsWith("content://") || song.videoId.startsWith("file://")) {
                 showQueueNotice("Ce fichier local ne peut être lu que sur ce téléphone")
             } else {
@@ -2110,7 +2183,14 @@ private fun BitChordApp(
         }
     }
     val playNext: (Song) -> Unit = { song ->
-        if (YtmConnectClient.state.value.let { it.enabled && it.target == PlaybackTarget.PC }) {
+        if (BitChordPlayManager.isGuestActive) {
+            if (song.videoId.startsWith("content://") || song.videoId.startsWith("file://")) {
+                showQueueNotice("Ce fichier local ne peut être lu que sur ce téléphone")
+            } else {
+                BitChordPlayManager.sendPlayNext(song)
+                showQueueNotice("À suivre sur BitChord+ Play")
+            }
+        } else if (YtmConnectClient.state.value.let { it.enabled && it.target == PlaybackTarget.PC }) {
             if (song.videoId.startsWith("content://") || song.videoId.startsWith("file://")) {
                 showQueueNotice("Ce fichier local ne peut être lu que sur ce téléphone")
             } else {
@@ -3286,9 +3366,9 @@ private fun BitChordApp(
             onDismissLyricsOffset = { showLyricsOffset = false },
             onListenTogether = {
                 // The player is a sheet over the page, so it has to come down
-                // for the page to be read at all.
+                // for the sheet or settings page to be clearly visible.
                 dismissPlayer()
-                navigator.pushAll(AppRoute.Settings, AppRoute.ListenTogether)
+                forkUi.showBitChordPlaySheet = true
             },
             onClearQueue = {
                 if (isPcTarget) {
@@ -3671,7 +3751,7 @@ private fun BitChordApp(
                                 onLyricsSources = { showLyricsSources = true },
                                 onTranslationLanguage = { showTranslationLanguage = true },
                                 onSources = { navigator.push(AppRoute.Sources) },
-                                onListenTogether = { navigator.push(AppRoute.ListenTogether) },
+                                onListenTogether = { forkUi.showBitChordPlaySheet = true },
                                 onYtmConnect = { forkUi.showConnectSheet = true },
                                 onWearOs = { navigator.push(AppRoute.WearOs) },
                                 onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
@@ -4804,6 +4884,8 @@ private fun BitChordApp(
                     isPcTarget = isPcTarget,
                     connectState = connectState,
                     onOpenConnectSheet = { forkUi.showConnectSheet = true },
+                    bitChordPlayState = bitChordPlayState,
+                    onOpenBitChordPlaySheet = { forkUi.showBitChordPlaySheet = true },
                     isPlaying = effectivePlaying,
                     isLoading = effectivePlayPauseBusy,
                     animationsActive = !showNowPlaying,
@@ -6706,6 +6788,9 @@ private fun BitChordApp(
             onOpenConnectSettings = {
                 navigator.push(AppRoute.SettingsSection(com.music.bitchord.ui.screens.SettingsCategory.BITCHORD_PLUS))
             },
+            onOpenLegacyListenTogether = {
+                navigator.pushAll(AppRoute.Settings, AppRoute.ListenTogether)
+            },
         )
 
     }
@@ -6725,6 +6810,8 @@ private fun BottomNavOverlay(
     isPcTarget: Boolean,
     connectState: YtmConnectState,
     onOpenConnectSheet: () -> Unit,
+    bitChordPlayState: BitChordPlayState,
+    onOpenBitChordPlaySheet: () -> Unit,
     isPlaying: Boolean,
     isLoading: Boolean,
     animationsActive: Boolean,
@@ -6756,6 +6843,17 @@ private fun BottomNavOverlay(
                 .fillMaxWidth()
                 .onSizeChanged { onHeightChanged(it.height) },
         ) {
+            BitChordPlayBanner(
+                state = bitChordPlayState,
+                onOpenSheet = onOpenBitChordPlaySheet,
+                onLeaveOrStop = {
+                    if (bitChordPlayState.role == BitChordPlayRole.HOST) {
+                        BitChordPlayManager.stopSession()
+                    } else {
+                        BitChordPlayManager.leaveSession()
+                    }
+                },
+            )
             OfflineModeStatusBanner(onBackOnline = onBackOnline)
             QueueActionNoticeHost(queueNotice)
             GlassNavBar(
@@ -6792,6 +6890,17 @@ private fun BottomNavOverlay(
                 .onSizeChanged { onHeightChanged(it.height) },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            BitChordPlayBanner(
+                state = bitChordPlayState,
+                onOpenSheet = onOpenBitChordPlaySheet,
+                onLeaveOrStop = {
+                    if (bitChordPlayState.role == BitChordPlayRole.HOST) {
+                        BitChordPlayManager.stopSession()
+                    } else {
+                        BitChordPlayManager.leaveSession()
+                    }
+                },
+            )
             OfflineModeStatusBanner(onBackOnline = onBackOnline)
             QueueActionNoticeHost(queueNotice)
             effectiveMiniSong?.let { song ->
@@ -6893,6 +7002,7 @@ private class BitChordForkUiState {
     var librarySortMenuOpen by mutableStateOf(false)
     var newReleasesSortMenuOpen by mutableStateOf(false)
     var showConnectSheet by mutableStateOf(false)
+    var showBitChordPlaySheet by mutableStateOf(false)
     var showLibrarySectionReorder by mutableStateOf(false)
     var libraryItemsReorderShelf by mutableStateOf<HomeShelf?>(null)
     var showCreateFolderSheet by mutableStateOf(false)
@@ -7187,15 +7297,28 @@ private fun BitChordForkSheets(
     playlistFolders: List<PlaylistFolder>,
     onOpenFolder: (PlaylistFolder) -> Unit,
     onOpenConnectSettings: () -> Unit,
+    onOpenLegacyListenTogether: () -> Unit,
 ) {
     val librarySectionOrder by AppSettings.librarySectionOrder.collectAsStateWithLifecycle()
     val libraryHiddenSections by AppSettings.libraryHiddenSections.collectAsStateWithLifecycle()
     val libraryCustomOrder by AppSettings.libraryCustomOrder.collectAsStateWithLifecycle()
+    val bitChordPlayState by BitChordPlayManager.state.collectAsStateWithLifecycle()
 
     if (forkUi.showConnectSheet) {
         YtmConnectSheet(
             onDismiss = { forkUi.showConnectSheet = false },
             onOpenSettings = onOpenConnectSettings,
+        )
+    }
+
+    if (forkUi.showBitChordPlaySheet) {
+        BitChordPlaySheet(
+            state = bitChordPlayState,
+            onDismiss = { forkUi.showBitChordPlaySheet = false },
+            onOpenLegacyListenTogether = {
+                forkUi.showBitChordPlaySheet = false
+                onOpenLegacyListenTogether()
+            },
         )
     }
 

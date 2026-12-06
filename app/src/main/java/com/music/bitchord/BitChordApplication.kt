@@ -194,6 +194,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         ListeningStats.init(this)
         FirebaseReplaySync.init(this)
         com.music.bitchord.plus.FirebaseLibrarySync.init(this)
+        com.music.bitchord.plus.BitChordPlayManager.init(this)
         YtmConnectClient.start()
         com.music.bitchord.plus.FirebaseLibrarySync.start()
         FirebaseReplaySync.syncIfDueAsync(this)
