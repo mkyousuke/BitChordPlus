@@ -11,6 +11,7 @@ import {
   Image,
   Info,
   ListPlus,
+  Maximize2,
   MessageSquareQuote,
   Minus,
   Moon,
@@ -41,6 +42,16 @@ import {
 } from "../core/player-media-store.js";
 import { useSpotifyCanvas, useTrackVideo } from "./SpotifyCanvas.jsx";
 import { useI18n } from "../core/i18n.js";
+import { audioEngine } from "../core/audio-pro.js";
+
+const SLEEP_OPTIONS = [
+  { mode: "off", label: "Désactivé", minutes: 0 },
+  { mode: "end_of_track", label: "Fin du titre", minutes: 0 },
+  { mode: "minutes", label: "15 min", minutes: 15 },
+  { mode: "minutes", label: "30 min", minutes: 30 },
+  { mode: "minutes", label: "45 min", minutes: 45 },
+  { mode: "minutes", label: "60 min", minutes: 60 },
+];
 
 /**
  * Shared BitChord Mobile Liquid Glass track menu used both by the normal/fullscreen
@@ -74,9 +85,20 @@ export function PlayerTrackMenu() {
   const open = Boolean(menu && currentTrack);
 
   const [lyricsDropdownOpen, setLyricsDropdownOpen] = useState(false);
+  const [timerDropdownOpen, setTimerDropdownOpen] = useState(false);
+  const [timerState, setTimerState] = useState(() => audioEngine.getSleepTimerState());
   const [appleMotion, setAppleMotion] = useState(null);
   const [menuPos, setMenuPos] = useState({ left: 16, top: 16, maxHeight: 480 });
   const menuRef = useRef(null);
+
+  useEffect(() => {
+    const unsub = audioEngine.subscribePro((snap) => setTimerState(snap.sleepTimer));
+    const id = window.setInterval(() => setTimerState(audioEngine.getSleepTimerState()), 1000);
+    return () => {
+      unsub();
+      window.clearInterval(id);
+    };
+  }, []);
 
   const videoState = useTrackVideo(currentTrack, {
     active: Boolean(open && currentTrack && !isRemoteMirror),
@@ -91,6 +113,7 @@ export function PlayerTrackMenu() {
 
   useEffect(() => {
     setLyricsDropdownOpen(false);
+    setTimerDropdownOpen(false);
   }, [open, currentTrack?.id]);
 
   useEffect(() => {
@@ -160,7 +183,7 @@ export function PlayerTrackMenu() {
     left = Math.max(pad, Math.min(vw - w - pad, left));
     top = Math.max(pad, Math.min(vh - h - pad, top));
     setMenuPos({ left, top, maxHeight });
-  }, [open, menu, lyricsDropdownOpen, currentTrack?.id, coverMode, videoState.isVideoMode]);
+  }, [open, menu, lyricsDropdownOpen, timerDropdownOpen, currentTrack?.id, coverMode, videoState.isVideoMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -513,6 +536,59 @@ export function PlayerTrackMenu() {
         {offlineIds?.has(currentTrack.id) ? tr("menu_remove_offline") : tr("menu_download_offline")}
       </button>
 
+      <button
+        type="button"
+        className={`ctx-item ctx-dropdown-trigger${timerDropdownOpen ? " is-open" : ""}`}
+        aria-expanded={timerDropdownOpen}
+        onClick={() => setTimerDropdownOpen((v) => !v)}
+      >
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 11, minWidth: 0 }}>
+          <Moon size={15} style={{ flexShrink: 0, color: timerState.mode !== "off" ? "var(--accent)" : undefined }} />
+          <span className="ctx-item-label-trunc">Minuteur de veille</span>
+        </span>
+        {timerState.mode !== "off" ? (
+          <span className="ctx-item-badge" style={{ color: "var(--accent)" }}>
+            {timerState.mode === "end_of_track" ? "Fin" : `${Math.ceil((timerState.remainingSec || 0) / 60)} min`}
+          </span>
+        ) : timerDropdownOpen ? (
+          <ChevronDown size={14} />
+        ) : (
+          <ChevronRight size={14} />
+        )}
+      </button>
+
+      {timerDropdownOpen && (
+        <div className="ctx-dropdown-panel" role="group" aria-label="Minuteur de veille">
+          {SLEEP_OPTIONS.map((opt) => {
+            const active = timerState.mode === opt.mode && (opt.mode !== "minutes" || timerState.minutes === opt.minutes);
+            return (
+              <button
+                key={`${opt.mode}-${opt.minutes}`}
+                type="button"
+                className={`ctx-dropdown-option${active ? " active" : ""}`}
+                onClick={() => {
+                  audioEngine.setSleepTimer({ mode: opt.mode, minutes: opt.minutes });
+                  showToast?.(
+                    opt.mode === "off"
+                      ? "Minuteur de veille désactivé"
+                      : opt.mode === "end_of_track"
+                        ? "Arrêt à la fin du titre"
+                        : `Minuteur réglé sur ${opt.minutes} min`,
+                  );
+                  setTimerDropdownOpen(false);
+                  closePlayerTrackMenu();
+                }}
+              >
+                <span className="ctx-dropdown-opt-name">
+                  {active && <Check size={13} />}
+                  <span>{opt.label}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {openFullscreenQueue && (
         <button
           type="button"
@@ -522,7 +598,7 @@ export function PlayerTrackMenu() {
             closePlayerTrackMenu();
           }}
         >
-          <Moon size={15} />
+          <Maximize2 size={15} />
           {tr("menu_open_player")}
         </button>
       )}
