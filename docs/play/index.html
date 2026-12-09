@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#000000" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; connect-src https://*.firebaseio.com https://*.firebasedatabase.app https://pipedapi.kavin.rocks https://api.piped.private.coffee https://pipedapi.adminforge.de https://inv.nadeko.net https://iv.datura.network; base-uri 'none'; form-action 'none';" />
   <title>BitChord+ Play</title>
   <style>
     :root {
@@ -348,11 +350,50 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 20px;
+      gap: 12px;
+    }
+    .seek-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .seek-bar {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--live) var(--pct, 0%), rgba(255,255,255,0.16) var(--pct, 0%));
+      outline: none;
+      cursor: pointer;
+    }
+    .seek-bar:disabled { opacity: 0.45; cursor: default; }
+    .seek-bar::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.45);
+    }
+    .seek-bar::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border: none;
+      border-radius: 50%;
+      background: #ffffff;
+    }
+    .time-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
     }
     .ctrl-btn {
-      width: 44px;
-      height: 44px;
+      width: 42px;
+      height: 42px;
       border-radius: 50%;
       border: 1px solid var(--hairline);
       background: rgba(255,255,255,0.06);
@@ -361,6 +402,9 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
       transition: transform 0.12s ease, background 0.15s ease;
     }
     .ctrl-btn:hover { background: rgba(255,255,255,0.11); }
@@ -425,13 +469,51 @@
     .list-item {
       display: flex;
       align-items: center;
-      gap: 11px;
+      gap: 10px;
       padding: 8px;
       border-radius: var(--radius-md);
       background: rgba(255,255,255,0.03);
       border: 1px solid rgba(255,255,255,0.05);
-      transition: background 0.14s ease;
+      transition: background 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+      user-select: none;
+      -webkit-user-select: none;
     }
+    .list-item.queue-item { cursor: pointer; }
+    .list-item.dragging {
+      background: rgba(255,255,255,0.12);
+      border-color: rgba(255,255,255,0.28);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+      transform: scale(1.02);
+      position: relative;
+      z-index: 10;
+      touch-action: none;
+    }
+    .drag-handle {
+      color: var(--text-tertiary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px 2px;
+      cursor: grab;
+      touch-action: none;
+      flex-shrink: 0;
+    }
+    .del-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 16px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .del-btn:hover { background: rgba(255, 69, 58, 0.14); color: #ff6961; }
     .list-item:hover { background: var(--surface-hover); }
     .list-thumb {
       width: 44px;
@@ -635,14 +717,23 @@
             <div id="nowAddedBy" class="added-pill hidden"></div>
           </div>
         </div>
+        <div class="seek-wrap">
+          <input id="seekBar" class="seek-bar" type="range" min="0" max="1000" value="0" disabled aria-label="Position de lecture" />
+          <div class="time-row">
+            <span id="timeCurrent">0:00</span>
+            <span id="timeTotal">--:--</span>
+          </div>
+        </div>
         <div class="transport">
           <button id="prevBtn" class="ctrl-btn" type="button" title="Précédent" aria-label="Précédent">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
           </button>
+          <button id="seekBack10Btn" class="ctrl-btn" type="button" title="Reculer de 10 s" aria-label="Reculer de 10 secondes">-10s</button>
           <button id="playPauseBtn" class="ctrl-btn primary" type="button" title="Lecture / Pause" aria-label="Lecture / Pause">
             <svg id="playIcon" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
             <svg id="pauseIcon" class="hidden" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
           </button>
+          <button id="seekFwd10Btn" class="ctrl-btn" type="button" title="Avancer de 10 s" aria-label="Avancer de 10 secondes">+10s</button>
           <button id="nextBtn" class="ctrl-btn" type="button" title="Suivant" aria-label="Suivant">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6z"/></svg>
           </button>
@@ -748,6 +839,77 @@
         }
       }
 
+      const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+      const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+      function isAllowedFirebaseUrl(raw) {
+        try {
+          const u = new URL(String(raw || "").trim());
+          if (u.protocol !== "https:") return false;
+          if (u.username || u.password) return false;
+          const host = u.hostname.toLowerCase();
+          return (host.endsWith(".firebaseio.com") || host.endsWith(".firebasedatabase.app")) &&
+            (u.pathname === "/" || u.pathname === "");
+        } catch {
+          return false;
+        }
+      }
+
+      function safeImageUrl(raw) {
+        try {
+          const u = new URL(String(raw || "").trim());
+          return u.protocol === "https:" ? u.toString() : "";
+        } catch {
+          return "";
+        }
+      }
+
+      function formatTimeMs(ms) {
+        const sec = Math.max(0, Math.floor((ms || 0) / 1000));
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return `${m}:${String(s).padStart(2, "0")}`;
+      }
+
+      function estimatedNpPosMs(np) {
+        if (!np) return 0;
+        const base = Math.max(0, Number(np.positionMs) || 0);
+        const dur = Math.max(0, Number(np.durationMs) || 0);
+        if (!np.isPlaying || !np.updatedAt) return dur > 0 ? Math.min(base, dur) : base;
+        const est = base + Math.max(0, Date.now() - Number(np.updatedAt));
+        return dur > 0 ? Math.min(est, dur) : est;
+      }
+
+      function readVerifyRateLimit() {
+        try {
+          const raw = sessionStorage.getItem("bcp_verify_rl");
+          if (!raw) return { count: 0, lockedUntil: 0 };
+          const parsed = JSON.parse(raw);
+          return {
+            count: Number(parsed.count) || 0,
+            lockedUntil: Number(parsed.lockedUntil) || 0,
+          };
+        } catch {
+          return { count: 0, lockedUntil: 0 };
+        }
+      }
+
+      function recordVerifyFailure() {
+        const rl = readVerifyRateLimit();
+        const nextCount = rl.count + 1;
+        let lockedUntil = 0;
+        if (nextCount >= 5) {
+          const penaltyMs = 5000 * Math.pow(2, Math.min(nextCount - 5, 4));
+          lockedUntil = Date.now() + penaltyMs;
+        }
+        try { sessionStorage.setItem("bcp_verify_rl", JSON.stringify({ count: nextCount, lockedUntil })); } catch {}
+        return { count: nextCount, lockedUntil };
+      }
+
+      function clearVerifyRateLimit() {
+        try { sessionStorage.removeItem("bcp_verify_rl"); } catch {}
+      }
+
       // Byte-for-byte compatible with Android & Desktop AES-GCM PBKDF2-SHA256 spec
       async function decryptFirebaseUrl(token, rawCode) {
         const code = String(rawCode || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -783,7 +945,7 @@
             cipher
           );
           const text = new TextDecoder().decode(plainBuf).trim().replace(/\/+$/, "");
-          return /^https?:\/\//i.test(text) ? text : "";
+          return isAllowedFirebaseUrl(text) ? text : "";
         } catch {
           return "";
         }
@@ -796,8 +958,9 @@
         // Keep legacy #s=...&db=... support only if explicitly provided, while always confirming code in Step 1
         const legacyCode = (hashParams.get("s") || qParams.get("s") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
         const legacyDbRaw = (hashParams.get("db") || qParams.get("db") || "").trim();
-        let legacyDb = /^https?:\/\//i.test(legacyDbRaw) ? legacyDbRaw : (legacyDbRaw ? decodeB64UrlText(legacyDbRaw) : "");
-        legacyDb = /^https?:\/\//i.test(legacyDb) ? legacyDb.trim().replace(/\/+$/, "") : "";
+        let legacyDb = /^https:\/\//i.test(legacyDbRaw) ? legacyDbRaw : (legacyDbRaw ? decodeB64UrlText(legacyDbRaw) : "");
+        legacyDb = legacyDb.trim().replace(/\/+$/, "");
+        legacyDb = isAllowedFirebaseUrl(legacyDb) ? legacyDb : "";
         return { k, legacyCode, legacyDb };
       }
 
@@ -839,6 +1002,12 @@
       let pendingSearchId = "";
       let searchFallbackTimer = 0;
       let lastSearchQuery = "";
+      let lastCmdAt = 0;
+      let lastSearchAt = 0;
+      let isSeeking = false;
+      let isDraggingQueue = false;
+      let justDraggedQueue = false;
+      let progressTimer = 0;
       let sessionData = { active: false, hostName: "", nowPlaying: null, queue: [], members: {}, searchRes: {} };
 
       function basePath() { return `${activeDb}/play/${encodeURIComponent(activeCode)}`; }
@@ -888,8 +1057,9 @@
 
       function applyEvent(evType, path, data) {
         if (path === "/") {
-          if (evType === "patch" && data && typeof data === "object") {
+          if (evType === "patch" && data && typeof data === "object" && !Array.isArray(data)) {
             for (const [k, v] of Object.entries(data)) {
+              if (UNSAFE_KEYS.has(k)) continue;
               if (v === null) delete sessionData[k];
               else sessionData[k] = v;
             }
@@ -899,20 +1069,178 @@
           return;
         }
         const parts = path.split("/").filter(Boolean);
-        if (!parts.length) return;
+        if (!parts.length || parts.some((p) => UNSAFE_KEYS.has(p))) return;
         let cur = sessionData;
         for (let i = 0; i < parts.length - 1; i++) {
-          if (!cur[parts[i]] || typeof cur[parts[i]] !== "object") cur[parts[i]] = {};
-          cur = cur[parts[i]];
+          const seg = parts[i];
+          if (!Object.prototype.hasOwnProperty.call(cur, seg) || !cur[seg] || typeof cur[seg] !== "object") {
+            cur[seg] = {};
+          }
+          cur = cur[seg];
         }
         const last = parts[parts.length - 1];
         if (data === null) {
           delete cur[last];
         } else if (evType === "patch" && typeof data === "object" && !Array.isArray(data) && cur[last] && typeof cur[last] === "object") {
-          cur[last] = { ...cur[last], ...data };
+          const merged = { ...cur[last] };
+          for (const [k, v] of Object.entries(data)) {
+            if (!UNSAFE_KEYS.has(k)) merged[k] = v;
+          }
+          cur[last] = merged;
         } else {
           cur[last] = data;
         }
+      }
+
+      function renderProgress() {
+        const bar = $("seekBar");
+        const curEl = $("timeCurrent");
+        const totEl = $("timeTotal");
+        const np = sessionData.nowPlaying;
+        if (!np || !np.title) {
+          bar.disabled = true;
+          bar.value = "0";
+          bar.style.setProperty("--pct", "0%");
+          curEl.textContent = "0:00";
+          totEl.textContent = "--:--";
+          return;
+        }
+        const dur = Math.max(0, Number(np.durationMs) || 0);
+        if (dur <= 0) {
+          bar.disabled = true;
+          bar.value = "0";
+          bar.style.setProperty("--pct", "0%");
+          curEl.textContent = formatTimeMs(estimatedNpPosMs(np));
+          totEl.textContent = "--:--";
+          return;
+        }
+        bar.disabled = false;
+        totEl.textContent = formatTimeMs(dur);
+        if (!isSeeking) {
+          const pos = Math.min(dur, estimatedNpPosMs(np));
+          const frac = Math.max(0, Math.min(1, pos / dur));
+          bar.value = String(Math.round(frac * 1000));
+          bar.style.setProperty("--pct", `${(frac * 100).toFixed(2)}%`);
+          curEl.textContent = formatTimeMs(pos);
+        }
+      }
+
+      function createDragHandleSvg() {
+        const span = document.createElement("span");
+        span.className = "drag-handle";
+        span.title = "Maintenir pour réorganiser";
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("width", "16");
+        svg.setAttribute("height", "16");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "currentColor");
+        const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        p.setAttribute("d", "M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z");
+        svg.appendChild(p);
+        span.appendChild(svg);
+        return span;
+      }
+
+      function attachQueueDrag(row, qList, idx, immediateHandle) {
+        let lpTimer = 0;
+        let activeDrag = false;
+        let startY = 0;
+        let startIdx = idx;
+        let curIdx = idx;
+        let activePointerId = null;
+
+        const targetEl = immediateHandle || row;
+
+        function startDrag(clientY, pointerId) {
+          activeDrag = true;
+          isDraggingQueue = true;
+          justDraggedQueue = true;
+          startY = clientY;
+          activePointerId = pointerId;
+          const children = Array.from(qList.children);
+          startIdx = children.indexOf(row);
+          curIdx = startIdx;
+          row.classList.add("dragging");
+          if (navigator.vibrate) try { navigator.vibrate(15); } catch {}
+          try { targetEl.setPointerCapture(pointerId); } catch {}
+        }
+
+        function onMove(ev) {
+          if (activeDrag && ev.pointerId === activePointerId) {
+            ev.preventDefault();
+            const dy = ev.clientY - startY;
+            row.style.transform = `translateY(${dy}px) scale(1.02)`;
+            const children = Array.from(qList.children);
+            const myRect = row.getBoundingClientRect();
+            const myMid = myRect.top + myRect.height / 2;
+            if (curIdx < children.length - 1) {
+              const nextEl = children[curIdx + 1];
+              const nextRect = nextEl.getBoundingClientRect();
+              if (myMid > nextRect.top + nextRect.height / 2) {
+                qList.insertBefore(nextEl, row);
+                startY += nextRect.height + 6;
+                curIdx += 1;
+                row.style.transform = `translateY(${ev.clientY - startY}px) scale(1.02)`;
+              }
+            }
+            if (curIdx > 0) {
+              const prevEl = children[curIdx - 1];
+              const prevRect = prevEl.getBoundingClientRect();
+              if (myMid < prevRect.top + prevRect.height / 2) {
+                qList.insertBefore(row, prevEl);
+                startY -= prevRect.height + 6;
+                curIdx -= 1;
+                row.style.transform = `translateY(${ev.clientY - startY}px) scale(1.02)`;
+              }
+            }
+          } else if (lpTimer && Math.abs(ev.clientY - startY) > 10) {
+            clearTimeout(lpTimer);
+            lpTimer = 0;
+          }
+        }
+
+        function endDrag(cancelled) {
+          clearTimeout(lpTimer);
+          lpTimer = 0;
+          if (!activeDrag) return;
+          activeDrag = false;
+          row.classList.remove("dragging");
+          row.style.transform = "";
+          try { if (activePointerId !== null) targetEl.releasePointerCapture(activePointerId); } catch {}
+          activePointerId = null;
+          isDraggingQueue = false;
+          setTimeout(() => { justDraggedQueue = false; }, 160);
+          if (!cancelled && startIdx >= 0 && curIdx >= 0 && startIdx !== curIdx) {
+            const qArr = toArray(sessionData.queue).filter((tr) => tr && tr.title);
+            if (startIdx < qArr.length && curIdx < qArr.length) {
+              const [moved] = qArr.splice(startIdx, 1);
+              qArr.splice(curIdx, 0, moved);
+              sessionData.queue = qArr;
+            }
+            sendCmd({ type: "move_queue", fromIndex: startIdx, toIndex: curIdx });
+          }
+          render();
+        }
+
+        targetEl.addEventListener("pointerdown", (ev) => {
+          if (ev.button !== 0 && ev.pointerType === "mouse") return;
+          if (!immediateHandle && ev.target.closest("button, .drag-handle")) return;
+          startY = ev.clientY;
+          if (immediateHandle) {
+            ev.stopPropagation();
+            ev.preventDefault();
+            startDrag(ev.clientY, ev.pointerId);
+          } else {
+            clearTimeout(lpTimer);
+            lpTimer = setTimeout(() => startDrag(startY, ev.pointerId), 280);
+          }
+        });
+        targetEl.addEventListener("pointermove", onMove);
+        targetEl.addEventListener("pointerup", () => endDrag(false));
+        targetEl.addEventListener("pointercancel", () => endDrag(true));
+        row.addEventListener("contextmenu", (ev) => {
+          if (isDraggingQueue || justDraggedQueue) ev.preventDefault();
+        });
       }
 
       function render() {
@@ -940,11 +1268,12 @@
         if (np && np.title) {
           $("nowTitle").textContent = np.title;
           $("nowArtist").textContent = np.artist || "YouTube Music";
-          if (np.thumbnailUrl) {
-            $("nowCover").src = np.thumbnailUrl;
+          const safeCover = safeImageUrl(np.thumbnailUrl);
+          if (safeCover) {
+            $("nowCover").src = safeCover;
             const amb = $("ambientCover");
-            if (amb.src !== np.thumbnailUrl) {
-              amb.src = np.thumbnailUrl;
+            if (amb.src !== safeCover) {
+              amb.src = safeCover;
               amb.onload = () => amb.classList.add("ready");
             }
           }
@@ -957,31 +1286,69 @@
             $("nowAddedBy").classList.add("hidden");
           }
         }
+        renderProgress();
 
-        const q = toArray(sessionData.queue).filter((tr) => tr && tr.title);
-        $("queueCount").textContent = `${q.length} titre${q.length > 1 ? "s" : ""}`;
-        const qList = $("queueList");
-        qList.innerHTML = "";
-        if (q.length === 0) {
-          qList.innerHTML = `<div class="empty-note">La file d’attente est vide — ajoutez un titre ci-dessus.</div>`;
-        } else {
-          q.forEach((tr) => {
-            const row = document.createElement("div");
-            row.className = "list-item";
-            const img = document.createElement("img");
-            img.className = "list-thumb";
-            img.src = tr.thumbnailUrl || "";
-            img.alt = "";
-            const meta = document.createElement("div");
-            meta.className = "list-meta";
-            const t = document.createElement("div");
-            t.className = "list-title"; t.textContent = tr.title;
-            const s = document.createElement("div");
-            s.className = "list-sub"; s.textContent = tr.addedBy ? `${tr.artist || ""} · par ${tr.addedBy}` : (tr.artist || "");
-            meta.append(t, s);
-            row.append(img, meta);
-            qList.appendChild(row);
-          });
+        if (!isDraggingQueue) {
+          const q = toArray(sessionData.queue).filter((tr) => tr && tr.title);
+          $("queueCount").textContent = `${q.length} titre${q.length > 1 ? "s" : ""}`;
+          const qList = $("queueList");
+          qList.replaceChildren();
+          if (q.length === 0) {
+            const emptyDiv = document.createElement("div");
+            emptyDiv.className = "empty-note";
+            emptyDiv.textContent = "La file d’attente est vide — ajoutez un titre ci-dessus.";
+            qList.appendChild(emptyDiv);
+          } else {
+            q.forEach((tr, idx) => {
+              const row = document.createElement("div");
+              row.className = "list-item queue-item";
+              const handle = createDragHandleSvg();
+              const img = document.createElement("img");
+              img.className = "list-thumb";
+              img.src = safeImageUrl(tr.thumbnailUrl);
+              img.alt = "";
+              const meta = document.createElement("div");
+              meta.className = "list-meta";
+              const t = document.createElement("div");
+              t.className = "list-title"; t.textContent = tr.title;
+              const s = document.createElement("div");
+              s.className = "list-sub"; s.textContent = tr.addedBy ? `${tr.artist || ""} · par ${tr.addedBy}` : (tr.artist || "");
+              meta.append(t, s);
+              const delBtn = document.createElement("button");
+              delBtn.className = "del-btn";
+              delBtn.type = "button";
+              delBtn.title = "Retirer de la file";
+              delBtn.setAttribute("aria-label", "Retirer de la file");
+              delBtn.textContent = "×";
+              delBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                const currentArr = toArray(sessionData.queue).filter((item) => item && item.title);
+                if (idx < currentArr.length) {
+                  currentArr.splice(idx, 1);
+                  sessionData.queue = currentArr;
+                  render();
+                }
+                sendCmd({ type: "remove_queue", videoId: VIDEO_ID_RE.test(String(tr.videoId || "")) ? tr.videoId : "", title: String(tr.title || "").slice(0, 180), index: idx });
+                toast(`Retiré : ${tr.title}`);
+              });
+              row.addEventListener("click", () => {
+                if (isDraggingQueue || justDraggedQueue) return;
+                sendCmd({
+                  type: "jump_queue",
+                  videoId: VIDEO_ID_RE.test(String(tr.videoId || "")) ? tr.videoId : "",
+                  title: String(tr.title || "").slice(0, 180),
+                  artist: String(tr.artist || "").slice(0, 140),
+                  thumbnailUrl: safeImageUrl(tr.thumbnailUrl),
+                  index: idx,
+                });
+                toast(`Lecture : ${tr.title}`);
+              });
+              row.append(handle, img, meta, delBtn);
+              attachQueueDrag(row, qList, idx, null);
+              attachQueueDrag(row, qList, idx, handle);
+              qList.appendChild(row);
+            });
+          }
         }
 
         if (pendingSearchId && sessionData.searchRes && sessionData.searchRes[pendingSearchId]) {
@@ -994,23 +1361,34 @@
         if (reqId && reqId !== pendingSearchId) return;
         pendingSearchId = "";
         clearTimeout(searchFallbackTimer);
+        if (!$("searchInput").value.trim()) {
+          $("searchResults").replaceChildren();
+          $("searchStatus").textContent = "";
+          return;
+        }
         renderSearchResults(items);
       }
 
       function renderSearchResults(items) {
         const box = $("searchResults");
-        box.innerHTML = "";
+        box.replaceChildren();
+        if (!$("searchInput").value.trim()) {
+          $("searchStatus").textContent = "";
+          return;
+        }
         if (!items || !items.length) {
           $("searchStatus").textContent = "Aucun résultat trouvé.";
           return;
         }
         $("searchStatus").textContent = "";
         items.forEach((tr) => {
+          const vid = String(tr.videoId || "");
+          if (!VIDEO_ID_RE.test(vid)) return;
           const row = document.createElement("div");
           row.className = "list-item";
           const img = document.createElement("img");
           img.className = "list-thumb";
-          img.src = tr.thumbnailUrl || (tr.videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(tr.videoId)}/hqdefault.jpg` : "");
+          img.src = safeImageUrl(tr.thumbnailUrl) || `https://i.ytimg.com/vi/${encodeURIComponent(vid)}/hqdefault.jpg`;
           img.alt = "";
           const meta = document.createElement("div");
           meta.className = "list-meta";
@@ -1050,13 +1428,13 @@
               .map((it) => {
                 const url = String(it?.url || "");
                 const m = url.match(/[?&]v=([A-Za-z0-9_-]{11})/);
-                const videoId = it?.videoId || (m ? m[1] : "");
-                if (!videoId) return null;
+                const videoId = String(it?.videoId || (m ? m[1] : ""));
+                if (!VIDEO_ID_RE.test(videoId)) return null;
                 return {
                   videoId,
                   title: it?.title || "Titre",
                   artist: it?.uploaderName || it?.author || "YouTube Music",
-                  thumbnailUrl: it?.thumbnail || `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`,
+                  thumbnailUrl: safeImageUrl(it?.thumbnail) || `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`,
                 };
               })
               .filter(Boolean)
@@ -1071,7 +1449,7 @@
             const arr = await r.json();
             if (!Array.isArray(arr)) continue;
             const mapped = arr
-              .filter((it) => it && it.videoId)
+              .filter((it) => it && VIDEO_ID_RE.test(String(it.videoId || "")))
               .slice(0, 12)
               .map((it) => ({
                 videoId: it.videoId,
@@ -1089,7 +1467,7 @@
         const q = String(rawQ || "").trim();
         if (!q || !joined) return;
         const vid = extractVideoId(q);
-        if (vid) {
+        if (vid && VIDEO_ID_RE.test(vid)) {
           await sendTrackCmd("enqueue", {
             videoId: vid,
             title: "Titre YouTube Music",
@@ -1097,9 +1475,13 @@
             thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
           });
           $("searchInput").value = "";
+          $("searchResults").replaceChildren();
           $("searchStatus").textContent = "";
           return;
         }
+        const now = Date.now();
+        if (now - lastSearchAt < 600) return;
+        lastSearchAt = now;
         touchActivity();
         const reqId = "q_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
         pendingSearchId = reqId;
@@ -1135,18 +1517,23 @@
 
       async function sendCmd(payload) {
         if (!joined) return;
+        const now = Date.now();
+        if (now - lastCmdAt < 180) return;
+        lastCmdAt = now;
         touchActivity();
-        const cid = "c_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
-        await rtdbPut(`cmd/${cid}`, { ...payload, by: guestName, gid: guestId, at: Date.now() });
+        const cid = "c_" + now.toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+        await rtdbPut(`cmd/${cid}`, { ...payload, by: guestName, gid: guestId, at: now });
       }
 
       async function sendTrackCmd(type, tr) {
+        const vid = String(tr?.videoId || "");
+        if (!VIDEO_ID_RE.test(vid)) return;
         await sendCmd({
           type,
-          videoId: tr.videoId,
-          title: tr.title,
-          artist: tr.artist || "",
-          thumbnailUrl: tr.thumbnailUrl || "",
+          videoId: vid,
+          title: String(tr.title || "Titre").slice(0, 180),
+          artist: String(tr.artist || "").slice(0, 140),
+          thumbnailUrl: safeImageUrl(tr.thumbnailUrl),
         });
         toast(type === "play_now" ? `Lecture : ${tr.title}` : type === "play_next" ? `À suivre : ${tr.title}` : `Ajouté : ${tr.title}`);
       }
@@ -1193,12 +1580,19 @@
         closeSse();
         clearInterval(hbTimer);
         clearInterval(idleTimer);
+        clearInterval(progressTimer);
         clearTimeout(searchFallbackTimer);
         showView(nextView, title, msg);
       }
 
       // Step 1: Verify code (and decrypt #k if present)
       async function verifyCode() {
+        const rl = readVerifyRateLimit();
+        if (Date.now() < rl.lockedUntil) {
+          const waitSec = Math.ceil((rl.lockedUntil - Date.now()) / 1000);
+          $("step1Error").textContent = `Trop de tentatives. Réessayez dans ${waitSec} s.`;
+          return;
+        }
         const code = ($("codeInput").value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
         $("step1Error").textContent = "";
         if (code.length < 6) {
@@ -1211,13 +1605,16 @@
           if (hasEncryptedDb) {
             dbUrl = await decryptFirebaseUrl(urlParams.k, code);
             if (!dbUrl) {
-              $("step1Error").textContent = "Code invalide — vérifiez le code à 8 caractères.";
+              const nextRl = recordVerifyFailure();
+              $("step1Error").textContent = nextRl.lockedUntil > Date.now()
+                ? `Code invalide. Patientez ${Math.ceil((nextRl.lockedUntil - Date.now()) / 1000)} s avant de réessayer.`
+                : "Code invalide — vérifiez le code à 8 caractères.";
               return;
             }
           } else {
             dbUrl = ($("dbInput").value || "").trim().replace(/\/+$/, "");
-            if (!/^https?:\/\//i.test(dbUrl)) {
-              $("step1Error").textContent = "URL Firebase invalide.";
+            if (!isAllowedFirebaseUrl(dbUrl)) {
+              $("step1Error").textContent = "URL Firebase invalide (https://*.firebaseio.com ou .firebasedatabase.app requis).";
               return;
             }
             localStorage.setItem("bcp_play_db", dbUrl);
@@ -1233,7 +1630,10 @@
           }
           const snap = await snapRes.json();
           if (!snap || snap.active !== true) {
-            $("step1Error").textContent = "Session introuvable ou terminée.";
+            const nextRl = recordVerifyFailure();
+            $("step1Error").textContent = nextRl.lockedUntil > Date.now()
+              ? `Session introuvable. Patientez ${Math.ceil((nextRl.lockedUntil - Date.now()) / 1000)} s.`
+              : "Session introuvable ou terminée.";
             return;
           }
           const count = snap.members ? Object.keys(snap.members).length : 0;
@@ -1241,6 +1641,7 @@
             $("step1Error").textContent = "Session complète (20 participants max).";
             return;
           }
+          clearVerifyRateLimit();
           sessionData = snap;
           setJoinStep(2, snap.hostName || "l’hôte");
         } catch {
@@ -1289,6 +1690,13 @@
               disconnectCleanly("ended", "Déconnecté pour inactivité", "Aucune interaction depuis 1 h.");
             }
           }, 30_000);
+
+          clearInterval(progressTimer);
+          progressTimer = setInterval(() => {
+            if (joined && sessionData.nowPlaying && sessionData.nowPlaying.isPlaying) {
+              renderProgress();
+            }
+          }, 250);
         } catch {
           $("step2Error").textContent = "Connexion impossible. Vérifiez votre réseau.";
         } finally {
@@ -1320,8 +1728,54 @@
       };
       $("leaveBtn").onclick = () => disconnectCleanly("ended", "Session quittée", "Vous avez quitté BitChord+ Play.");
       $("prevBtn").onclick = () => { sendCmd({ type: "prev" }); toast("Piste précédente"); };
+      $("seekBack10Btn").onclick = () => {
+        const np = sessionData.nowPlaying;
+        if (np) {
+          const dur = Math.max(0, Number(np.durationMs) || 0);
+          const next = Math.max(0, estimatedNpPosMs(np) - 10000);
+          np.positionMs = dur > 0 ? Math.min(next, dur) : next;
+          np.updatedAt = Date.now();
+          renderProgress();
+        }
+        sendCmd({ type: "seek_by", deltaMs: -10000 });
+        toast("-10 s");
+      };
       $("playPauseBtn").onclick = () => { sendCmd({ type: "toggle_play" }); };
+      $("seekFwd10Btn").onclick = () => {
+        const np = sessionData.nowPlaying;
+        if (np) {
+          const dur = Math.max(0, Number(np.durationMs) || 0);
+          const next = estimatedNpPosMs(np) + 10000;
+          np.positionMs = dur > 0 ? Math.min(next, dur) : next;
+          np.updatedAt = Date.now();
+          renderProgress();
+        }
+        sendCmd({ type: "seek_by", deltaMs: 10000 });
+        toast("+10 s");
+      };
       $("nextBtn").onclick = () => { sendCmd({ type: "next" }); toast("Piste suivante"); };
+
+      $("seekBar").addEventListener("input", () => {
+        const np = sessionData.nowPlaying;
+        const dur = np ? Math.max(0, Number(np.durationMs) || 0) : 0;
+        if (dur <= 0) return;
+        isSeeking = true;
+        const frac = Math.max(0, Math.min(1, Number($("seekBar").value) / 1000));
+        $("seekBar").style.setProperty("--pct", `${(frac * 100).toFixed(2)}%`);
+        $("timeCurrent").textContent = formatTimeMs(Math.round(frac * dur));
+      });
+      $("seekBar").addEventListener("change", () => {
+        isSeeking = false;
+        const np = sessionData.nowPlaying;
+        const dur = np ? Math.max(0, Number(np.durationMs) || 0) : 0;
+        if (dur <= 0) return;
+        const frac = Math.max(0, Math.min(1, Number($("seekBar").value) / 1000));
+        const targetMs = Math.round(frac * dur);
+        np.positionMs = targetMs;
+        np.updatedAt = Date.now();
+        renderProgress();
+        sendCmd({ type: "seek_to", positionMs: targetMs });
+      });
 
       $("searchForm").onsubmit = (e) => {
         e.preventDefault();
@@ -1331,6 +1785,14 @@
       $("searchInput").addEventListener("input", () => {
         const val = $("searchInput").value.trim();
         clearTimeout(debounceSearchTimer);
+        if (!val) {
+          pendingSearchId = "";
+          lastSearchQuery = "";
+          clearTimeout(searchFallbackTimer);
+          $("searchResults").replaceChildren();
+          $("searchStatus").textContent = "";
+          return;
+        }
         if (val.length < 2 || extractVideoId(val)) return;
         debounceSearchTimer = setTimeout(() => {
           if ($("searchInput").value.trim() === val && val !== lastSearchQuery) {
