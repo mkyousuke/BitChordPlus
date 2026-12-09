@@ -361,28 +361,45 @@
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
-      height: 5px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, var(--live) var(--pct, 0%), rgba(255,255,255,0.16) var(--pct, 0%));
+      height: 28px;
+      margin: 0;
+      padding: 0;
+      background: transparent;
       outline: none;
       cursor: pointer;
+      touch-action: none;
     }
     .seek-bar:disabled { opacity: 0.45; cursor: default; }
+    .seek-bar::-webkit-slider-runnable-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--live) var(--pct, 0%), rgba(255,255,255,0.18) var(--pct, 0%));
+    }
     .seek-bar::-webkit-slider-thumb {
       -webkit-appearance: none;
       appearance: none;
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
+      margin-top: -5px;
       border-radius: 50%;
       background: #ffffff;
       box-shadow: 0 1px 4px rgba(0,0,0,0.45);
     }
+    .seek-bar::-moz-range-track {
+      width: 100%;
+      height: 6px;
+      border: none;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--live) var(--pct, 0%), rgba(255,255,255,0.18) var(--pct, 0%));
+    }
     .seek-bar::-moz-range-thumb {
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       border: none;
       border-radius: 50%;
       background: #ffffff;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.45);
     }
     .time-row {
       display: flex;
@@ -479,25 +496,29 @@
       -webkit-user-select: none;
     }
     .list-item.queue-item { cursor: pointer; }
-    .list-item.dragging {
-      background: rgba(255,255,255,0.12);
-      border-color: rgba(255,255,255,0.28);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
-      transform: scale(1.02);
-      position: relative;
-      z-index: 10;
-      touch-action: none;
+    .queue-actions {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
     }
-    .drag-handle {
-      color: var(--text-tertiary);
+    .move-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 6px 2px;
-      cursor: grab;
-      touch-action: none;
-      flex-shrink: 0;
+      cursor: pointer;
+      padding: 0;
+      transition: background 0.14s ease, transform 0.12s ease, opacity 0.14s ease;
     }
+    .move-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+    .move-btn:active:not(:disabled) { transform: scale(0.92); }
+    .move-btn:disabled { opacity: 0.28; cursor: default; }
     .del-btn {
       width: 30px;
       height: 30px;
@@ -871,12 +892,42 @@
         return `${m}:${String(s).padStart(2, "0")}`;
       }
 
+      function npSignature(np) {
+        if (!np) return "";
+        return [
+          np.videoId || "",
+          np.isPlaying ? 1 : 0,
+          Number(np.positionMs) || 0,
+          Number(np.durationMs) || 0,
+          Number(np.updatedAt) || 0,
+        ].join("|");
+      }
+
+      function syncNpAnchor(np, isInitial) {
+        const sig = npSignature(np);
+        if (!sig) {
+          lastNpSig = "";
+          npAnchorAt = 0;
+          return;
+        }
+        if (sig === lastNpSig) return;
+        lastNpSig = sig;
+        const now = Date.now();
+        const uAt = Number(np.updatedAt) || 0;
+        if (isInitial && uAt > 0 && Math.abs(now - uAt) < 120000) {
+          npAnchorAt = uAt;
+        } else {
+          npAnchorAt = now;
+        }
+      }
+
       function estimatedNpPosMs(np) {
         if (!np) return 0;
         const base = Math.max(0, Number(np.positionMs) || 0);
         const dur = Math.max(0, Number(np.durationMs) || 0);
-        if (!np.isPlaying || !np.updatedAt) return dur > 0 ? Math.min(base, dur) : base;
-        const est = base + Math.max(0, Date.now() - Number(np.updatedAt));
+        const anchor = npAnchorAt > 0 ? npAnchorAt : (Number(np.updatedAt) || 0);
+        if (!np.isPlaying || !anchor) return dur > 0 ? Math.min(base, dur) : base;
+        const est = base + Math.max(0, Date.now() - anchor);
         return dur > 0 ? Math.min(est, dur) : est;
       }
 
@@ -1002,11 +1053,16 @@
       let pendingSearchId = "";
       let searchFallbackTimer = 0;
       let lastSearchQuery = "";
-      let lastCmdAt = 0;
       let lastSearchAt = 0;
       let isSeeking = false;
-      let isDraggingQueue = false;
-      let justDraggedQueue = false;
+      let seekDirty = false;
+      let lastNpSig = "";
+      let npAnchorAt = 0;
+      let lastSseEventAt = 0;
+      let sseWatchdogTimer = 0;
+      let postCmdSyncTimer = 0;
+      let errSyncTimer = 0;
+      let cmdTimestamps = [];
       let progressTimer = 0;
       let sessionData = { active: false, hostName: "", nowPlaying: null, queue: [], members: {}, searchRes: {} };
 
@@ -1125,122 +1181,20 @@
         }
       }
 
-      function createDragHandleSvg() {
-        const span = document.createElement("span");
-        span.className = "drag-handle";
-        span.title = "Maintenir pour réorganiser";
+      function createArrowSvg(isUp) {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("width", "16");
-        svg.setAttribute("height", "16");
+        svg.setAttribute("width", "15");
+        svg.setAttribute("height", "15");
         svg.setAttribute("viewBox", "0 0 24 24");
-        svg.setAttribute("fill", "currentColor");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2.4");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
         const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        p.setAttribute("d", "M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z");
+        p.setAttribute("d", isUp ? "M18 15l-6-6-6 6" : "M6 9l6 6 6-6");
         svg.appendChild(p);
-        span.appendChild(svg);
-        return span;
-      }
-
-      function attachQueueDrag(row, qList, idx, immediateHandle) {
-        let lpTimer = 0;
-        let activeDrag = false;
-        let startY = 0;
-        let startIdx = idx;
-        let curIdx = idx;
-        let activePointerId = null;
-
-        const targetEl = immediateHandle || row;
-
-        function startDrag(clientY, pointerId) {
-          activeDrag = true;
-          isDraggingQueue = true;
-          justDraggedQueue = true;
-          startY = clientY;
-          activePointerId = pointerId;
-          const children = Array.from(qList.children);
-          startIdx = children.indexOf(row);
-          curIdx = startIdx;
-          row.classList.add("dragging");
-          if (navigator.vibrate) try { navigator.vibrate(15); } catch {}
-          try { targetEl.setPointerCapture(pointerId); } catch {}
-        }
-
-        function onMove(ev) {
-          if (activeDrag && ev.pointerId === activePointerId) {
-            ev.preventDefault();
-            const dy = ev.clientY - startY;
-            row.style.transform = `translateY(${dy}px) scale(1.02)`;
-            const children = Array.from(qList.children);
-            const myRect = row.getBoundingClientRect();
-            const myMid = myRect.top + myRect.height / 2;
-            if (curIdx < children.length - 1) {
-              const nextEl = children[curIdx + 1];
-              const nextRect = nextEl.getBoundingClientRect();
-              if (myMid > nextRect.top + nextRect.height / 2) {
-                qList.insertBefore(nextEl, row);
-                startY += nextRect.height + 6;
-                curIdx += 1;
-                row.style.transform = `translateY(${ev.clientY - startY}px) scale(1.02)`;
-              }
-            }
-            if (curIdx > 0) {
-              const prevEl = children[curIdx - 1];
-              const prevRect = prevEl.getBoundingClientRect();
-              if (myMid < prevRect.top + prevRect.height / 2) {
-                qList.insertBefore(row, prevEl);
-                startY -= prevRect.height + 6;
-                curIdx -= 1;
-                row.style.transform = `translateY(${ev.clientY - startY}px) scale(1.02)`;
-              }
-            }
-          } else if (lpTimer && Math.abs(ev.clientY - startY) > 10) {
-            clearTimeout(lpTimer);
-            lpTimer = 0;
-          }
-        }
-
-        function endDrag(cancelled) {
-          clearTimeout(lpTimer);
-          lpTimer = 0;
-          if (!activeDrag) return;
-          activeDrag = false;
-          row.classList.remove("dragging");
-          row.style.transform = "";
-          try { if (activePointerId !== null) targetEl.releasePointerCapture(activePointerId); } catch {}
-          activePointerId = null;
-          isDraggingQueue = false;
-          setTimeout(() => { justDraggedQueue = false; }, 160);
-          if (!cancelled && startIdx >= 0 && curIdx >= 0 && startIdx !== curIdx) {
-            const qArr = toArray(sessionData.queue).filter((tr) => tr && tr.title);
-            if (startIdx < qArr.length && curIdx < qArr.length) {
-              const [moved] = qArr.splice(startIdx, 1);
-              qArr.splice(curIdx, 0, moved);
-              sessionData.queue = qArr;
-            }
-            sendCmd({ type: "move_queue", fromIndex: startIdx, toIndex: curIdx });
-          }
-          render();
-        }
-
-        targetEl.addEventListener("pointerdown", (ev) => {
-          if (ev.button !== 0 && ev.pointerType === "mouse") return;
-          if (!immediateHandle && ev.target.closest("button, .drag-handle")) return;
-          startY = ev.clientY;
-          if (immediateHandle) {
-            ev.stopPropagation();
-            ev.preventDefault();
-            startDrag(ev.clientY, ev.pointerId);
-          } else {
-            clearTimeout(lpTimer);
-            lpTimer = setTimeout(() => startDrag(startY, ev.pointerId), 280);
-          }
-        });
-        targetEl.addEventListener("pointermove", onMove);
-        targetEl.addEventListener("pointerup", () => endDrag(false));
-        targetEl.addEventListener("pointercancel", () => endDrag(true));
-        row.addEventListener("contextmenu", (ev) => {
-          if (isDraggingQueue || justDraggedQueue) ev.preventDefault();
-        });
+        return svg;
       }
 
       function render() {
@@ -1288,67 +1242,108 @@
         }
         renderProgress();
 
-        if (!isDraggingQueue) {
-          const q = toArray(sessionData.queue).filter((tr) => tr && tr.title);
-          $("queueCount").textContent = `${q.length} titre${q.length > 1 ? "s" : ""}`;
-          const qList = $("queueList");
-          qList.replaceChildren();
-          if (q.length === 0) {
-            const emptyDiv = document.createElement("div");
-            emptyDiv.className = "empty-note";
-            emptyDiv.textContent = "La file d’attente est vide — ajoutez un titre ci-dessus.";
-            qList.appendChild(emptyDiv);
-          } else {
-            q.forEach((tr, idx) => {
-              const row = document.createElement("div");
-              row.className = "list-item queue-item";
-              const handle = createDragHandleSvg();
-              const img = document.createElement("img");
-              img.className = "list-thumb";
-              img.src = safeImageUrl(tr.thumbnailUrl);
-              img.alt = "";
-              const meta = document.createElement("div");
-              meta.className = "list-meta";
-              const t = document.createElement("div");
-              t.className = "list-title"; t.textContent = tr.title;
-              const s = document.createElement("div");
-              s.className = "list-sub"; s.textContent = tr.addedBy ? `${tr.artist || ""} · par ${tr.addedBy}` : (tr.artist || "");
-              meta.append(t, s);
-              const delBtn = document.createElement("button");
-              delBtn.className = "del-btn";
-              delBtn.type = "button";
-              delBtn.title = "Retirer de la file";
-              delBtn.setAttribute("aria-label", "Retirer de la file");
-              delBtn.textContent = "×";
-              delBtn.addEventListener("click", (ev) => {
-                ev.stopPropagation();
-                const currentArr = toArray(sessionData.queue).filter((item) => item && item.title);
-                if (idx < currentArr.length) {
-                  currentArr.splice(idx, 1);
-                  sessionData.queue = currentArr;
-                  render();
-                }
-                sendCmd({ type: "remove_queue", videoId: VIDEO_ID_RE.test(String(tr.videoId || "")) ? tr.videoId : "", title: String(tr.title || "").slice(0, 180), index: idx });
-                toast(`Retiré : ${tr.title}`);
-              });
-              row.addEventListener("click", () => {
-                if (isDraggingQueue || justDraggedQueue) return;
-                sendCmd({
-                  type: "jump_queue",
-                  videoId: VIDEO_ID_RE.test(String(tr.videoId || "")) ? tr.videoId : "",
-                  title: String(tr.title || "").slice(0, 180),
-                  artist: String(tr.artist || "").slice(0, 140),
-                  thumbnailUrl: safeImageUrl(tr.thumbnailUrl),
-                  index: idx,
-                });
-                toast(`Lecture : ${tr.title}`);
-              });
-              row.append(handle, img, meta, delBtn);
-              attachQueueDrag(row, qList, idx, null);
-              attachQueueDrag(row, qList, idx, handle);
-              qList.appendChild(row);
+        const q = toArray(sessionData.queue).filter((tr) => tr && tr.title);
+        $("queueCount").textContent = `${q.length} titre${q.length > 1 ? "s" : ""}`;
+        const qList = $("queueList");
+        qList.replaceChildren();
+        if (q.length === 0) {
+          const emptyDiv = document.createElement("div");
+          emptyDiv.className = "empty-note";
+          emptyDiv.textContent = "La file d’attente est vide — ajoutez un titre ci-dessus.";
+          qList.appendChild(emptyDiv);
+        } else {
+          q.forEach((tr, idx) => {
+            const row = document.createElement("div");
+            row.className = "list-item queue-item";
+            const img = document.createElement("img");
+            img.className = "list-thumb";
+            img.src = safeImageUrl(tr.thumbnailUrl);
+            img.alt = "";
+            const meta = document.createElement("div");
+            meta.className = "list-meta";
+            const t = document.createElement("div");
+            t.className = "list-title"; t.textContent = tr.title;
+            const s = document.createElement("div");
+            s.className = "list-sub"; s.textContent = tr.addedBy ? `${tr.artist || ""} · par ${tr.addedBy}` : (tr.artist || "");
+            meta.append(t, s);
+
+            const qActs = document.createElement("div");
+            qActs.className = "queue-actions";
+
+            const upBtn = document.createElement("button");
+            upBtn.className = "move-btn";
+            upBtn.type = "button";
+            upBtn.title = "Monter";
+            upBtn.setAttribute("aria-label", "Monter dans la file");
+            upBtn.disabled = idx === 0;
+            upBtn.appendChild(createArrowSvg(true));
+            upBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (idx <= 0) return;
+              const currentArr = toArray(sessionData.queue).filter((item) => item && item.title);
+              if (idx < currentArr.length) {
+                const tmp = currentArr[idx - 1];
+                currentArr[idx - 1] = currentArr[idx];
+                currentArr[idx] = tmp;
+                sessionData.queue = currentArr;
+                render();
+              }
+              sendCmd({ type: "move_queue", fromIndex: idx, toIndex: idx - 1 });
             });
-          }
+
+            const downBtn = document.createElement("button");
+            downBtn.className = "move-btn";
+            downBtn.type = "button";
+            downBtn.title = "Descendre";
+            downBtn.setAttribute("aria-label", "Descendre dans la file");
+            downBtn.disabled = idx >= q.length - 1;
+            downBtn.appendChild(createArrowSvg(false));
+            downBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              const currentArr = toArray(sessionData.queue).filter((item) => item && item.title);
+              if (idx >= currentArr.length - 1) return;
+              const tmp = currentArr[idx + 1];
+              currentArr[idx + 1] = currentArr[idx];
+              currentArr[idx] = tmp;
+              sessionData.queue = currentArr;
+              render();
+              sendCmd({ type: "move_queue", fromIndex: idx, toIndex: idx + 1 });
+            });
+
+            const delBtn = document.createElement("button");
+            delBtn.className = "del-btn";
+            delBtn.type = "button";
+            delBtn.title = "Retirer de la file";
+            delBtn.setAttribute("aria-label", "Retirer de la file");
+            delBtn.textContent = "×";
+            delBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              const currentArr = toArray(sessionData.queue).filter((item) => item && item.title);
+              if (idx < currentArr.length) {
+                currentArr.splice(idx, 1);
+                sessionData.queue = currentArr;
+                render();
+              }
+              sendCmd({ type: "remove_queue", videoId: VIDEO_ID_RE.test(String(tr.videoId || "")) ? tr.videoId : "", title: String(tr.title || "").slice(0, 180), index: idx });
+              toast(`Retiré : ${tr.title}`);
+            });
+
+            qActs.append(upBtn, downBtn, delBtn);
+
+            row.addEventListener("click", () => {
+              sendCmd({
+                type: "jump_queue",
+                videoId: VIDEO_ID_RE.test(String(tr.videoId || "")) ? tr.videoId : "",
+                title: String(tr.title || "").slice(0, 180),
+                artist: String(tr.artist || "").slice(0, 140),
+                thumbnailUrl: safeImageUrl(tr.thumbnailUrl),
+                index: idx,
+              });
+              toast(`Lecture : ${tr.title}`);
+            });
+            row.append(img, meta, qActs);
+            qList.appendChild(row);
+          });
         }
 
         if (pendingSearchId && sessionData.searchRes && sessionData.searchRes[pendingSearchId]) {
@@ -1518,11 +1513,24 @@
       async function sendCmd(payload) {
         if (!joined) return;
         const now = Date.now();
-        if (now - lastCmdAt < 180) return;
-        lastCmdAt = now;
+        cmdTimestamps = cmdTimestamps.filter((t) => now - t < 5000);
+        if (cmdTimestamps.length >= 25) return;
+        cmdTimestamps.push(now);
         touchActivity();
         const cid = "c_" + now.toString(36) + "_" + Math.random().toString(36).slice(2, 6);
-        await rtdbPut(`cmd/${cid}`, { ...payload, by: guestName, gid: guestId, at: now });
+        try {
+          const res = await rtdbPut(`cmd/${cid}`, { ...payload, by: guestName, gid: guestId, at: now });
+          if (!res.ok) {
+            toast("Commande refusée par le serveur");
+            return;
+          }
+          clearTimeout(postCmdSyncTimer);
+          postCmdSyncTimer = setTimeout(() => {
+            if (joined && lastSseEventAt < now) syncSessionSnapshot();
+          }, 1500);
+        } catch {
+          toast("Erreur réseau lors de l’envoi");
+        }
       }
 
       async function sendTrackCmd(type, tr) {
@@ -1545,28 +1553,65 @@
         return m2 ? m2[1] : "";
       }
 
+      async function syncSessionSnapshot() {
+        if (!joined || !activeCode || !activeDb) return;
+        try {
+          const r = await fetch(`${basePath()}.json`, { cache: "no-store" });
+          if (!r.ok) return;
+          const snap = await r.json();
+          if (!joined) return;
+          if (!snap || snap.active === false) {
+            disconnectCleanly("ended", "Session terminée", "L’hôte a arrêté BitChord+ Play.");
+            return;
+          }
+          sessionData = { ...snap, searchRes: snap.searchRes || sessionData.searchRes || {} };
+          syncNpAnchor(sessionData.nowPlaying, false);
+          $("statusDot").classList.add("live");
+          render();
+        } catch {}
+      }
+
       function openSse() {
         closeSse();
+        lastSseEventAt = Date.now();
         es = new EventSource(`${basePath()}.json`);
         const onPut = (ev) => {
+          lastSseEventAt = Date.now();
           try {
             const msg = JSON.parse(ev.data || "null");
             if (!msg || typeof msg !== "object") return;
             applyEvent("put", String(msg.path || "/"), msg.data);
+            syncNpAnchor(sessionData.nowPlaying, false);
             render();
           } catch {}
         };
         const onPatch = (ev) => {
+          lastSseEventAt = Date.now();
           try {
             const msg = JSON.parse(ev.data || "null");
             if (!msg || typeof msg !== "object") return;
             applyEvent("patch", String(msg.path || "/"), msg.data);
+            syncNpAnchor(sessionData.nowPlaying, false);
             render();
           } catch {}
         };
+        es.onopen = () => {
+          lastSseEventAt = Date.now();
+          $("statusDot").classList.add("live");
+        };
         es.addEventListener("put", onPut);
         es.addEventListener("patch", onPatch);
-        es.onerror = () => $("statusDot").classList.remove("live");
+        es.addEventListener("keep-alive", () => {
+          lastSseEventAt = Date.now();
+          $("statusDot").classList.add("live");
+        });
+        es.onerror = () => {
+          $("statusDot").classList.remove("live");
+          clearTimeout(errSyncTimer);
+          errSyncTimer = setTimeout(() => {
+            if (joined) syncSessionSnapshot();
+          }, 1200);
+        };
       }
 
       function closeSse() {
@@ -1581,7 +1626,14 @@
         clearInterval(hbTimer);
         clearInterval(idleTimer);
         clearInterval(progressTimer);
+        clearInterval(sseWatchdogTimer);
         clearTimeout(searchFallbackTimer);
+        clearTimeout(postCmdSyncTimer);
+        clearTimeout(errSyncTimer);
+        lastNpSig = "";
+        npAnchorAt = 0;
+        isSeeking = false;
+        seekDirty = false;
         showView(nextView, title, msg);
       }
 
@@ -1643,6 +1695,7 @@
           }
           clearVerifyRateLimit();
           sessionData = snap;
+          syncNpAnchor(sessionData.nowPlaying, true);
           setJoinStep(2, snap.hostName || "l’hôte");
         } catch {
           $("step1Error").textContent = "Impossible de vérifier ce code pour le moment.";
@@ -1672,9 +1725,19 @@
           });
           joined = true;
           touchActivity();
+          syncNpAnchor(sessionData.nowPlaying, true);
           showView("session");
           render();
           openSse();
+
+          clearInterval(sseWatchdogTimer);
+          sseWatchdogTimer = setInterval(() => {
+            if (!joined || document.visibilityState !== "visible") return;
+            if (!es || es.readyState === 2 || Date.now() - lastSseEventAt > 35000) {
+              syncSessionSnapshot();
+              openSse();
+            }
+          }, 10_000);
 
           clearInterval(hbTimer);
           hbTimer = setInterval(() => {
@@ -1735,6 +1798,8 @@
           const next = Math.max(0, estimatedNpPosMs(np) - 10000);
           np.positionMs = dur > 0 ? Math.min(next, dur) : next;
           np.updatedAt = Date.now();
+          lastNpSig = npSignature(np);
+          npAnchorAt = Date.now();
           renderProgress();
         }
         sendCmd({ type: "seek_by", deltaMs: -10000 });
@@ -1748,6 +1813,8 @@
           const next = estimatedNpPosMs(np) + 10000;
           np.positionMs = dur > 0 ? Math.min(next, dur) : next;
           np.updatedAt = Date.now();
+          lastNpSig = npSignature(np);
+          npAnchorAt = Date.now();
           renderProgress();
         }
         sendCmd({ type: "seek_by", deltaMs: 10000 });
@@ -1755,26 +1822,57 @@
       };
       $("nextBtn").onclick = () => { sendCmd({ type: "next" }); toast("Piste suivante"); };
 
+      function commitSeekBar() {
+        if (!seekDirty && !isSeeking) return;
+        isSeeking = false;
+        seekDirty = false;
+        const np = sessionData.nowPlaying;
+        const dur = np ? Math.max(0, Number(np.durationMs) || 0) : 0;
+        if (dur <= 0) {
+          renderProgress();
+          return;
+        }
+        const frac = Math.max(0, Math.min(1, Number($("seekBar").value) / 1000));
+        const targetMs = Math.round(frac * dur);
+        np.positionMs = targetMs;
+        np.updatedAt = Date.now();
+        lastNpSig = npSignature(np);
+        npAnchorAt = Date.now();
+        renderProgress();
+        sendCmd({ type: "seek_to", positionMs: targetMs });
+      }
+
+      $("seekBar").addEventListener("pointerdown", () => {
+        const dur = sessionData.nowPlaying ? Math.max(0, Number(sessionData.nowPlaying.durationMs) || 0) : 0;
+        if (dur > 0) {
+          isSeeking = true;
+          seekDirty = true;
+        }
+      });
+      $("seekBar").addEventListener("touchstart", () => {
+        const dur = sessionData.nowPlaying ? Math.max(0, Number(sessionData.nowPlaying.durationMs) || 0) : 0;
+        if (dur > 0) {
+          isSeeking = true;
+          seekDirty = true;
+        }
+      }, { passive: true });
       $("seekBar").addEventListener("input", () => {
         const np = sessionData.nowPlaying;
         const dur = np ? Math.max(0, Number(np.durationMs) || 0) : 0;
         if (dur <= 0) return;
         isSeeking = true;
+        seekDirty = true;
         const frac = Math.max(0, Math.min(1, Number($("seekBar").value) / 1000));
         $("seekBar").style.setProperty("--pct", `${(frac * 100).toFixed(2)}%`);
         $("timeCurrent").textContent = formatTimeMs(Math.round(frac * dur));
       });
-      $("seekBar").addEventListener("change", () => {
+      $("seekBar").addEventListener("change", commitSeekBar);
+      $("seekBar").addEventListener("pointerup", commitSeekBar);
+      $("seekBar").addEventListener("touchend", commitSeekBar, { passive: true });
+      $("seekBar").addEventListener("pointercancel", () => {
         isSeeking = false;
-        const np = sessionData.nowPlaying;
-        const dur = np ? Math.max(0, Number(np.durationMs) || 0) : 0;
-        if (dur <= 0) return;
-        const frac = Math.max(0, Math.min(1, Number($("seekBar").value) / 1000));
-        const targetMs = Math.round(frac * dur);
-        np.positionMs = targetMs;
-        np.updatedAt = Date.now();
+        seekDirty = false;
         renderProgress();
-        sendCmd({ type: "seek_to", positionMs: targetMs });
       });
 
       $("searchForm").onsubmit = (e) => {
@@ -1811,10 +1909,23 @@
           clearTimeout(hiddenPauseTimer);
           if (Date.now() - lastActivityAt >= INACTIVITY_MS) {
             disconnectCleanly("ended", "Déconnecté pour inactivité", "Aucune interaction depuis 1 h.");
-          } else if (!es || es.readyState === 2) {
-            openSse();
+          } else {
+            syncSessionSnapshot();
+            if (!es || es.readyState !== 1 || Date.now() - lastSseEventAt > 25000) {
+              openSse();
+            }
           }
         }
+      });
+      window.addEventListener("focus", () => {
+        if (!joined) return;
+        syncSessionSnapshot();
+        if (!es || es.readyState === 2) openSse();
+      });
+      window.addEventListener("online", () => {
+        if (!joined) return;
+        syncSessionSnapshot();
+        openSse();
       });
 
       setJoinStep(1);
